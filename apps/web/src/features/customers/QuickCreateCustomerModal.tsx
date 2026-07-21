@@ -24,6 +24,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { useCurrency } from "@/lib/currency-context";
+import { useAllDepartments } from "@/features/departments/api";
 import { useCreateCustomer } from "./api";
 
 const quickSchema = createCustomerSchema.pick({
@@ -31,6 +32,7 @@ const quickSchema = createCustomerSchema.pick({
   email: true,
   phone: true,
   currency: true,
+  departmentId: true,
 });
 type QuickValues = z.infer<typeof quickSchema>;
 
@@ -46,6 +48,7 @@ export function QuickCreateCustomerModal({
   onCreated: (id: string, name: string) => void;
 }) {
   const { currency: orgCurrency } = useCurrency();
+  const { data: departments } = useAllDepartments();
   const createCustomer = useCreateCustomer();
   const [serverError, setServerError] = useState<string | null>(null);
 
@@ -62,6 +65,7 @@ export function QuickCreateCustomerModal({
       email: "",
       phone: "",
       currency: orgCurrency,
+      departmentId: undefined,
     },
   });
 
@@ -126,6 +130,27 @@ export function QuickCreateCustomerModal({
               )}
             />
           </div>
+          {(departments?.length ?? 0) > 0 && (
+            <div className="space-y-1.5">
+              <Label>Department</Label>
+              <Controller
+                control={control}
+                name="departmentId"
+                render={({ field }) => (
+                  <Select value={field.value ?? ""} onValueChange={field.onChange}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select a department…" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {departments?.map((d) => (
+                        <SelectItem key={d.id} value={d.id}>{d.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              />
+            </div>
+          )}
           {serverError && <p className="text-sm text-danger">{serverError}</p>}
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={handleClose}>Cancel</Button>

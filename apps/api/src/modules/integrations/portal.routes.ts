@@ -160,7 +160,7 @@ router.get(
   asyncHandler(async (req: Request, res: Response) => {
     const from = typeof req.query.from === "string" ? req.query.from : "";
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !Number.isFinite(Date.parse(from))) throw new AppError("VALIDATION_ERROR", "from is YYYY-MM-DD");
-    res.json({ success: true, data: await oldBooksPaymentsSince(from) });
+    res.json({ success: true, data: await oldBooksPaymentsSince(from, { typed: req.query.typed === "1" }) });
   }),
 );
 

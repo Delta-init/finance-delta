@@ -207,7 +207,8 @@ export const crmCommissionPayouts = asyncHandler(async (req: Request, res: Respo
 export const oldBooksPayments = asyncHandler(async (req: Request, res: Response) => {
   const from = String(req.query.from ?? "");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !Number.isFinite(Date.parse(from))) throw new AppError("VALIDATION_ERROR", "from is YYYY-MM-DD");
-  ok(res, await oldBooksPaymentsSince(from));
+  // ?typed=1: with the invoices typed straight into finance too (2026-11-29) — asked by a CRM that knows what they are.
+  ok(res, await oldBooksPaymentsSince(from, { typed: req.query.typed === "1" }));
 });
 
 /**

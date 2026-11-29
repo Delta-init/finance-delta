@@ -32,6 +32,9 @@ await db.collection("invoices").insertMany([
   inv("DMDT4", "old_books", athira, [pay("2026-11-20", 300)], { status: "void" }),
   inv("IN-1", "crm", athira, [pay("2026-11-12", 2250)]),
   inv("IN-2", "", athira, [pay("2026-11-12", 500)]),
+  // Typed in finance too, but not to count: a draft, and one with a CRM named on its enrolment.
+  inv("IN-3", "", athira, [pay("2026-11-13", 700)], { status: "draft" }),
+  inv("IN-4", "", athira, [pay("2026-11-14", 800)], { enrolment: { crm: "remote" } }),
 ]);
 
 const nov = await oldBooksPaymentsSince("2026-11-01");
@@ -43,7 +46,13 @@ check("a salesperson with no account here: email empty", nov.find((i) => i.invoi
 check("a void one comes with its status", nov.find((i) => i.invoiceNumber === "DMDT4")?.status === "void");
 const oct = await oldBooksPaymentsSince("2026-10-01");
 check("from 1 Oct: the October one too", oct.some((i) => i.invoiceNumber === "DMDT3") && oct.length === 4, j(oct.map((i) => i.invoiceNumber)));
-check("nothing written", (await db.collection("invoices").countDocuments()) === 6);
+// Invoices typed straight into finance (2026-11-29): only when asked for, and said to be so.
+check("not asked for: no invoice typed in finance, and every row says old books", nov.every((i) => i.source === "old_books"), j(nov.map((i) => [i.invoiceNumber, i.source])));
+const typed = await oldBooksPaymentsSince("2026-11-01", { typed: true });
+check("asked for: the one typed in finance comes too — not the CRM's, the draft, or the one with a CRM on its enrolment", j(typed.map((i) => i.invoiceNumber)) === j(["DMDT1", "DMDT2", "DMDT4", "IN-2"]), j(typed.map((i) => i.invoiceNumber)));
+const t = typed.find((i) => i.invoiceNumber === "IN-2");
+check("it says it was typed in finance, with its salesperson's email and its payment", t?.source === "finance" && t?.salespersonEmail === "athira@e2e.test" && j(t?.payments.map((x) => [x.paidOn, x.amountMinor])) === j([["2026-11-12", 50000]]), j(t));
+check("nothing written", (await db.collection("invoices").countDocuments()) === 8);
 
 console.log(`\n${checks - failures}/${checks} checks passed`);
 await mongoose.disconnect();

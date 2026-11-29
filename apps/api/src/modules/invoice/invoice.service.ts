@@ -913,6 +913,25 @@ export async function updateInvoice(
   if (input.salespersonId) {
     const salesperson = await User.findOne({ _id: input.salespersonId, "memberships.organizationId": orgId });
     if (!salesperson) throw new AppError("VALIDATION_ERROR", "Invalid salesperson selected");
+    /*
+     * A CRM's close names its own salesperson on the enrolment (meetingBy, meetingByEmail) — what the Enrolment box
+     * shows as "Salesperson", and what the Salespeople report, the commission and the LMS / CS Portal "closed by" go
+     * by. Changing the salesperson here left that name behind, so the box went on showing the old one beside the new
+     * (the user, 2026-11-29: "salesperson is updating, it's not showing"). It follows now: when the person changes,
+     * and on a save that keeps a person who was changed before this (the two no longer agree). Not while the close's
+     * rep has no account here and it is billed against whoever could approve — there they differ on purpose, and an
+     * edit of anything else must not replace the rep. The lead in the CRM is not moved: that is the CRM's.
+     */
+    const changed = String(doc.salespersonId) !== String(salesperson._id);
+    const enrolment = doc.enrolment as { crm?: string; meetingByEmail?: string } | undefined | null;
+    const email = String(salesperson.email ?? "").trim().toLowerCase();
+    const flags = ((doc.external as { flags?: string[] } | undefined)?.flags ?? []) as string[];
+    const billedAgainstApprover = flags.some((f) => /has no account here/.test(f));
+    const differs = String(enrolment?.meetingByEmail ?? "").toLowerCase() !== email;
+    if (enrolment && (enrolment.crm || enrolment.meetingByEmail) && (changed || (differs && !billedAgainstApprover))) {
+      doc.set("enrolment.meetingBy", salesperson.name);
+      doc.set("enrolment.meetingByEmail", email);
+    }
     doc.salespersonId = salesperson._id;
     doc.salespersonName = salesperson.name;
   }

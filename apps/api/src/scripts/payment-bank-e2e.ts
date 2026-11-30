@@ -306,6 +306,57 @@ step("10. Typed in rupees where it was taken (a balance payment, a CS Portal cou
   check("undone: out of Yaroon Bank again, its note back", /taken out/.test(undone.join()) && (await balanceOf(yaroon.id)) === before && !got.bankTransactionId && /give the amount received in INR/.test(got.bankNote), j({ undone, got }));
 }
 
+/* ── 11 ── */
+step("11. A CS Portal course payment in two currencies: a payment per part, each as paid");
+{
+  const { TetraDepositModel } = await import("../modules/tetra-deposit/tetra-deposit.model");
+  const { takeOffRecordedPayments } = await import("../modules/tetra-deposit/tetra-deposit.service");
+  const mixedRow = (over: Record<string, unknown> = {}) => ({
+    _id: new Types.ObjectId(), organizationId: org._id, externalId: String(new Types.ObjectId()), type: "BONUS", currency: "USD",
+    amountMinor: 34_916, amountOriginal: 1281.4, amountCurrency: "AED", paymentMethod: "UPI", requestedAt: new Date("2026-11-30"),
+    student: { id: "s2", code: "STU-2", name: "Student Two", email: "stu2@e2e-bank.test" },
+    coursePayment: { product: "MSNR", kind: "partial", paidTodayAed: 1281.4, balanceAed: 5000, paidOn: "2026-11-30" },
+    payments: [
+      { method: "UPI", amountMinor: 2_000_000, currency: "INR", receiptUrl: "https://files.e2e.test/upi.png", aedMinor: 78_140 },
+      { method: "Cash", amountMinor: 50_000, currency: "AED", receiptUrl: "https://files.e2e.test/cash.png", aedMinor: 50_000 },
+    ],
+    decision: { decidedById: asha._id, decidedByName: "Asha Accountant", approvedAmountMinor: 34_916, transactionId: "T-MIX" },
+    ...over,
+  });
+  const row = mixedRow();
+  await TetraDepositModel.create({ ...row, status: "approved" });
+  const yBefore = await balanceOf(yaroon.id), pBefore = await balanceOf(petty.id);
+  const done = await recordCoursePayment(row, { email: false });
+  const saved = await TetraDepositModel.findById(row._id).lean<any>();
+  const inv11 = saved?.courseInvoice?.invoiceId ? await Invoice.findById(saved.courseInvoice.invoiceId).lean<any>() : null;
+  const pays = (inv11?.payments ?? []) as any[];
+  const upi = pays.find((p) => p.externalRef === `tetra:${row.externalId}`), cash = pays.find((p) => p.externalRef === `tetra:${row.externalId}#2`);
+  check("recorded as two payments on one invoice: AED 781.40 + AED 500 = AED 1,281.40", done.ok && pays.length === 2 && upi?.amountMinor === 78_140 && cash?.amountMinor === 50_000, j({ done, pays: pays.map((p) => [p.method, p.amountMinor, p.externalRef]) }));
+  check("the UPI part: INR Bank Account, ₹20,000 as paid, no VAT", upi?.method === "inr_bank_account" && upi?.original?.currency === "INR" && upi?.original?.amountMinor === 2_000_000 && upi?.vatFree === true, j(upi));
+  check("the cash part: Cash, plain AED, carries VAT", cash?.method === "cash" && !cash?.original && !cash?.vatFree, j(cash));
+  check("each lands in its own account: ₹20,000 in Yaroon Bank, AED 500 in Petty Cash", (await balanceOf(yaroon.id)) - yBefore === 2_000_000 && (await balanceOf(petty.id)) - pBefore === 50_000, `${(await balanceOf(yaroon.id)) - yBefore} / ${(await balanceOf(petty.id)) - pBefore}`);
+  check("each has its receipt; the request remembers the first", !!upi?.receiptNumber && !!cash?.receiptNumber && saved?.courseInvoice?.receiptNumber === upi?.receiptNumber && String(saved?.courseInvoice?.paymentId) === String(upi?._id), j(saved?.courseInvoice));
+  const again = await recordCoursePayment({ ...row, courseInvoice: undefined }, { email: false });
+  check("recorded again (a retry): nothing twice", again.ok && ((await Invoice.findById(inv11._id).lean<any>()).payments as any[]).length === 2);
+  const removed = await takeOffRecordedPayments(row);
+  check("withdrawn (rejected in CS Portal): both parts come off, the accounts as before", removed.length === 2 && ((await Invoice.findById(inv11._id).lean<any>()).payments as any[]).length === 0
+    && (await balanceOf(yaroon.id)) === yBefore && (await balanceOf(petty.id)) === pBefore, j(removed));
+
+  // One currency, or another amount approved: one payment, as before.
+  const same = mixedRow({ payments: [
+    { method: "Card", amountMinor: 70_000, currency: "AED", aedMinor: 70_000 }, { method: "Cash", amountMinor: 58_140, currency: "AED", aedMinor: 58_140 },
+  ] });
+  await TetraDepositModel.create({ ...same, status: "approved" });
+  await recordCoursePayment(same, { email: false });
+  const sInv = await Invoice.findById((await TetraDepositModel.findById(same._id).lean<any>()).courseInvoice.invoiceId).lean<any>();
+  check("two payments in one currency: one payment, as before", (sInv.payments as any[]).filter((p) => String(p.externalRef ?? "").startsWith(`tetra:${same.externalId}`)).length === 1);
+  const other = mixedRow({ decision: { decidedById: asha._id, decidedByName: "Asha Accountant", approvedAmountMinor: 30_000, transactionId: "T-MIX2" } });
+  await TetraDepositModel.create({ ...other, status: "approved" });
+  await recordCoursePayment(other, { email: false });
+  const oInv = await Invoice.findById((await TetraDepositModel.findById(other._id).lean<any>()).courseInvoice.invoiceId).lean<any>();
+  check("another amount approved: one payment, as before", (oInv.payments as any[]).filter((p) => String(p.externalRef ?? "").startsWith(`tetra:${other.externalId}`)).length === 1);
+}
+
 // The approval's own emails and notices finish in the background first.
 await Bun.sleep(1500);
 await mongoose.disconnect();

@@ -105,10 +105,18 @@ export const createPspSettlementSchema = z.object({
    * booked with charges nobody typed.
    */
   feeMinor: z.number().int().min(0, "The charges can't be less than 0").optional(),
+  /**
+   * Anything else the provider took off this settlement beside its charges (the user, 2026-11-30: "add other charges
+   * also at settlement time, with a note") — a chargeback, a terminal's rent, a refund it paid. What arrived is then
+   * what was settled less the charges less these. Booked as an expense of its own, the note its description.
+   */
+  otherMinor: z.number().int().min(0, "The other charges can't be less than 0").optional().default(0),
+  otherNote: z.string().trim().max(300).optional().default(""),
   reference: z.string().max(100).optional().default(""),
   notes: z.string().max(1000).optional().default(""),
-});
-export type CreatePspSettlementInput = z.infer<typeof createPspSettlementSchema>;
+}).refine((v) => !(v.otherMinor > 0) || v.otherNote.length > 0, { message: "Say what the other charges are for", path: ["otherNote"] });
+/** As it is sent: what has a default may be left out (an older screen sends no other charges). */
+export type CreatePspSettlementInput = z.input<typeof createPspSettlementSchema>;
 
 /** A money-in line in a PSP account not settled yet. */
 export interface PspUnsettledLine {
@@ -149,9 +157,13 @@ export interface PspSettlementDTO {
   lineCount: number;
   grossMinor: number;
   receivedMinor: number;
-  /** This settlement's own charges: what was settled less what arrived. */
+  /** This settlement's own charges: what was settled less what arrived, less its other charges. */
   feeMinor: number;
   expense: { id: string; number: string } | null;
+  /** What else the provider took off it, and what for (2026-11-30); 0 and "" on a settlement with none. */
+  otherMinor: number;
+  otherNote: string;
+  otherExpense: { id: string; number: string } | null;
   reference: string;
   notes: string;
   createdByName: string;

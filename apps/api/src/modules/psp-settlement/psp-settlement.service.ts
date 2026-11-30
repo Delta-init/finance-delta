@@ -173,6 +173,8 @@ function toDTO(d: PspSettlementDoc): PspSettlementDTO {
     bankAccountId: String(d.bankAccountId), bankAccountName: d.bankAccountName, currency: d.currency, lineCount: (d.lineIds ?? []).length,
     grossMinor: d.grossMinor, receivedMinor: d.receivedMinor, feeMinor: d.feeMinor,
     expense: d.expenseId ? { id: String(d.expenseId), number: d.expenseNumber ?? "" } : null,
+    otherMinor: d.otherMinor ?? 0, otherNote: d.otherNote ?? "",
+    otherExpense: d.otherExpenseId ? { id: String(d.otherExpenseId), number: d.otherExpenseNumber ?? "" } : null,
     reference: d.reference ?? "", notes: d.notes ?? "", createdByName: d.createdByName ?? "",
     createdAt: new Date(d.createdAt).toISOString(),
   };
@@ -204,11 +206,19 @@ export async function createSettlement(
     throw new AppError("CONFLICT", `${input.lineIds.length - lines.length} of the payments picked are not ${acc.accountName}'s money waiting to be settled — refresh and pick again`);
   }
   const gross = lines.reduce((a, l) => a + l.amountMinor, 0);
-  if (input.receivedMinor > gross) throw new AppError("VALIDATION_ERROR", `More arrived than the payments picked come to — pick the rest of what was settled`);
-  const fee = gross - input.receivedMinor;
+  // Other charges (2026-11-30): what else the provider took off, with what it was for. They come off before the charges.
+  const other = input.otherMinor ?? 0;
+  const otherNote = (input.otherNote ?? "").trim();
+  if (other > 0 && !otherNote) throw new AppError("VALIDATION_ERROR", "Say what the other charges are for");
+  if (input.receivedMinor + other > gross) {
+    throw new AppError("VALIDATION_ERROR", other > 0
+      ? "What arrived and the other charges come to more than the payments picked — pick the rest of what was settled"
+      : "More arrived than the payments picked come to — pick the rest of what was settled");
+  }
+  const fee = gross - input.receivedMinor - other;
   // The charges as they were typed must be what is about to be booked — else the screen was looking at other payments.
   if (input.feeMinor !== undefined && input.feeMinor !== fee) {
-    throw new AppError("CONFLICT", "The charges typed don't come to what was settled less what arrived — refresh and record it again");
+    throw new AppError("CONFLICT", "The charges typed don't come to what was settled less what arrived and the other charges — refresh and record it again");
   }
 
   const { nextNumber } = await import("../sequence/sequence.service");
@@ -227,6 +237,7 @@ export async function createSettlement(
 
   let transferId: Types.ObjectId | null = null;
   let expense: { id: Types.ObjectId; number: string } | null = null;
+  let otherExpense: { id: Types.ObjectId; number: string } | null = null;
   try {
     const { createTransfer } = await import("../banking/transfer.service");
     const t = await createTransfer(orgId, {
@@ -237,8 +248,9 @@ export async function createSettlement(
     await BankTransaction.updateMany({ organizationId: oid(orgId), "transfer.id": transferId }, { $set: { settlement: mark, description: `${what} → ${bank.accountName}` } });
     await BankTransaction.updateOne({ organizationId: oid(orgId), "transfer.id": transferId, amountMinor: { $gt: 0 } }, { $set: { description: `${what} from ${acc.accountName}` } });
     if (fee > 0) expense = await feeExpense(orgId, acc, { id, number, date: input.date, fee, reference, what, lines: lines.length }, actor);
+    if (other > 0) otherExpense = await feeExpense(orgId, acc, { id, number, date: input.date, fee: other, reference, what, lines: lines.length, other: otherNote }, actor);
   } catch (err) {
-    await undoParts(orgId, { id, transferId, expenseId: expense?.id ?? null });
+    await undoParts(orgId, { id, transferId, expenseIds: [expense?.id, otherExpense?.id] });
     throw err;
   }
 
@@ -247,15 +259,20 @@ export async function createSettlement(
     bankAccountId: bank._id, bankAccountName: bank.accountName, currency: acc.currency, lineIds: lines.map((l) => l._id),
     grossMinor: gross, receivedMinor: input.receivedMinor, feeMinor: fee,
     transferId, expenseId: expense?.id ?? null, expenseNumber: expense?.number ?? "", reference: input.reference ?? "",
+    otherMinor: other, otherNote: other > 0 ? otherNote : "", otherExpenseId: otherExpense?.id ?? null, otherExpenseNumber: otherExpense?.number ?? "",
     notes: input.notes ?? "", createdById: Types.ObjectId.isValid(actor.userId) ? oid(actor.userId) : null, createdByName: actor.name,
   });
   return toDTO(doc.toObject() as PspSettlementDoc);
 }
 
-/** The fee as an expense paid from the PSP account — net and VAT at the account's rate — its line marked settled. */
+/**
+ * The fee as an expense paid from the PSP account — net and VAT at the account's rate — its line marked settled. With
+ * `other` (2026-11-30) it is the settlement's other charges instead: the same category, no VAT taken out of them (they
+ * are not always the provider's own taxable fee), and what they are for as the description.
+ */
 async function feeExpense(
   orgId: string, acc: PspAccount & { psp: Psp },
-  s: { id: Types.ObjectId; number: string; date: string; fee: number; reference: string; what: string; lines: number },
+  s: { id: Types.ObjectId; number: string; date: string; fee: number; reference: string; what: string; lines: number; other?: string },
   actor: { userId: string; name: string },
 ): Promise<{ id: Types.ObjectId; number: string }> {
   const { Expense } = await import("../expense/expense.model");
@@ -263,21 +280,23 @@ async function feeExpense(
   const { nextNumber } = await import("../sequence/sequence.service");
   const { placeExpenseInBank } = await import("../expense/expense.service");
   const cat = await resolveExpenseCategory(orgId, EXPENSE_DEFAULTS.pspFee.category, EXPENSE_DEFAULTS.pspFee.subcategory);
-  const vatPct = acc.psp.feeVatPct ?? 0;
+  const vatPct = s.other ? 0 : acc.psp.feeVatPct ?? 0;
   const net = s.fee - pspChargesVatMinor(s.fee, vatPct);
   const expenseNumber = await nextNumber(orgId, "expense", "EXP-");
   const paidOn = new Date(s.date);
   const doc = (await Expense.create({
     organizationId: oid(orgId), expenseNumber,
     category: cat.category, categoryName: cat.categoryName, subcategory: cat.subcategory, subcategoryName: cat.subcategoryName,
-    description: `${s.what} — fees`.slice(0, 300), expenseDate: paidOn,
+    description: (s.other ? `${s.what} — other charges: ${s.other}` : `${s.what} — fees`).slice(0, 300), expenseDate: paidOn,
     amountMinor: net, taxPct: vatPct, taxMinor: s.fee - net, totalMinor: s.fee, taxInclusive: true,
     currency: acc.currency,
     paymentAccount: acc.accountName, paymentMethod: "bank_transfer", bankAccountId: acc._id, paidOn, reference: s.reference,
     submittedById: Types.ObjectId.isValid(actor.userId) ? oid(actor.userId) : undefined, submittedByName: actor.name || "Finance",
     status: "approved", approvedById: Types.ObjectId.isValid(actor.userId) ? oid(actor.userId) : undefined, approvedByName: actor.name || "Finance", approvedAt: new Date(),
-    notes: `The fee ${acc.accountName} kept when it settled ${s.lines} ${s.lines === 1 ? "payment" : "payments"} (${s.number}). It goes with the settlement.`,
-    source: { kind: "psp_settlement", key: `psp:${s.id}` },
+    notes: s.other
+      ? `Other charges ${acc.accountName} took off when it settled ${s.lines} ${s.lines === 1 ? "payment" : "payments"} (${s.number}): ${s.other}. It goes with the settlement.`
+      : `The fee ${acc.accountName} kept when it settled ${s.lines} ${s.lines === 1 ? "payment" : "payments"} (${s.number}). It goes with the settlement.`,
+    source: { kind: "psp_settlement", key: s.other ? `psp:${s.id}:other` : `psp:${s.id}` },
   } as never)) as unknown as { _id: Types.ObjectId };
   await placeExpenseInBank(orgId, doc._id);
   const placed = await Expense.findById(doc._id).select("bankTransactionId").lean<{ bankTransactionId?: Types.ObjectId | null }>();
@@ -286,7 +305,7 @@ async function feeExpense(
 }
 
 /** Takes off what a settlement made — its transfer, its fee expense and their lines — and frees the payments it took. */
-async function undoParts(orgId: string, s: { id: Types.ObjectId; transferId: Types.ObjectId | null; expenseId: Types.ObjectId | null }): Promise<void> {
+async function undoParts(orgId: string, s: { id: Types.ObjectId; transferId: Types.ObjectId | null; expenseIds: Array<Types.ObjectId | null | undefined> }): Promise<void> {
   const { recalculateRunningBalances } = await import("../banking/banking.service");
   const touched = new Set<string>();
   if (s.transferId) {
@@ -294,16 +313,17 @@ async function undoParts(orgId: string, s: { id: Types.ObjectId; transferId: Typ
     await BankTransaction.deleteMany({ organizationId: oid(orgId), "transfer.id": s.transferId });
     for (const l of t) touched.add(String(l.accountId));
   }
-  if (s.expenseId) {
+  for (const expenseId of s.expenseIds) {
+    if (!expenseId) continue;
     const { Expense } = await import("../expense/expense.model");
-    const e = await Expense.findOne({ _id: s.expenseId, organizationId: oid(orgId) }).select("bankTransactionId").lean<any>();
+    const e = await Expense.findOne({ _id: expenseId, organizationId: oid(orgId) }).select("bankTransactionId").lean<any>();
     if (e?.bankTransactionId) {
       const line = await BankTransaction.findOneAndDelete({ _id: e.bankTransactionId, organizationId: oid(orgId) }).lean<any>();
       if (line) touched.add(String(line.accountId));
     }
     const { removeExpense } = await import("../expense/expense.service");
-    await Expense.updateOne({ _id: s.expenseId }, { $set: { bankTransactionId: null } });
-    await removeExpense(orgId, String(s.expenseId)).catch(() => undefined);
+    await Expense.updateOne({ _id: expenseId }, { $set: { bankTransactionId: null } });
+    await removeExpense(orgId, String(expenseId)).catch(() => undefined);
   }
   await BankTransaction.updateMany({ organizationId: oid(orgId), "settlement.id": s.id }, { $set: { settlement: null } });
   for (const a of touched) await recalculateRunningBalances(orgId, oid(a));
@@ -320,6 +340,6 @@ export async function deleteSettlement(orgId: string, accountId: string, settlem
   }).select("isReconciled accountName").lean<any[]>();
   const reconciled = own.find((l) => l.isReconciled);
   if (reconciled) throw new AppError("CONFLICT", `${s.number}'s line in ${reconciled.accountName} has been reconciled against a bank statement — it can't be taken back now`);
-  await undoParts(orgId, { id: s._id, transferId: s.transferId ?? null, expenseId: s.expenseId ?? null });
+  await undoParts(orgId, { id: s._id, transferId: s.transferId ?? null, expenseIds: [s.expenseId, s.otherExpenseId] });
   await PspSettlement.deleteOne({ _id: s._id });
 }

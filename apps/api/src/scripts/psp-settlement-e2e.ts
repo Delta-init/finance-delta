@@ -194,6 +194,33 @@ const settledOld = await psp.createSettlement(org, tabby2.id, { lineIds: [old2!.
 check("one before the start date, picked on purpose, is settled", settledOld.grossMinor === 112_500 && settledOld.feeMinor === 2_500, j(settledOld));
 check("…and leaves the search", (await psp.searchUnsettled(org, tabby2.id, { includeBeforeStart: true })).total === 2);
 
+step("7. Other charges with a note (2026-11-30)");
+const { createPspSettlementSchema } = await import("@delta/shared");
+const left = (await psp.searchUnsettled(org, tabby2.id, {})).rows;
+const leftGross = left.reduce((n, l) => n + l.amountMinor, 0);   // 76,250
+const ids7 = left.map((l) => l.id);
+const refuse = async (input: Record<string, unknown>) => { try { await psp.createSettlement(org, tabby2.id, { lineIds: ids7, date: "2026-11-16", reference: "", notes: "", ...input } as never, USER); return ""; } catch (e) { return String((e as Error).message); } };
+check("other charges with no note: refused", /what the other charges are for/i.test(await refuse({ receivedMinor: 70_000, otherMinor: 5_000, otherNote: "  " })));
+check("what arrived and the other charges more than what was settled: refused", /more than the payments picked/i.test(await refuse({ receivedMinor: 75_000, otherMinor: 5_000, otherNote: "Chargeback" })));
+check("charges typed that don't leave room for the other charges: refused", /don't come to/i.test(await refuse({ receivedMinor: 70_000, feeMinor: 6_250, otherMinor: 5_000, otherNote: "Chargeback" })));
+check("the schema too: an amount with no note is refused, none needs no note", !createPspSettlementSchema.safeParse({ lineIds: ["x"], date: "2026-11-16", receivedMinor: 1, otherMinor: 5 }).success && createPspSettlementSchema.safeParse({ lineIds: ["x"], date: "2026-11-16", receivedMinor: 1 }).success);
+check("nothing was taken by the refusals", (await psp.searchUnsettled(org, tabby2.id, {})).total === left.length);
+const before7 = (await balance(tabby2.id));
+const withOther = await psp.createSettlement(org, tabby2.id, { lineIds: ids7, date: "2026-11-16", receivedMinor: 70_000, feeMinor: 1_250, otherMinor: 5_000, otherNote: "Chargeback on a card payment", reference: "", notes: "" }, USER);
+check("recorded: settled = arrived + charges + other charges", leftGross === 76_250 && withOther.grossMinor === 76_250 && withOther.receivedMinor === 70_000 && withOther.feeMinor === 1_250 && withOther.otherMinor === 5_000 && withOther.otherNote === "Chargeback on a card payment", j(withOther));
+check("two expenses, each its own", !!withOther.expense && !!withOther.otherExpense && withOther.expense!.id !== withOther.otherExpense!.id, j([withOther.expense, withOther.otherExpense]));
+const exps = mongoose.connection.db!.collection("expenses");
+const oe = await exps.findOne({ _id: new Types.ObjectId(withOther.otherExpense!.id) }) as any;
+const fe = await exps.findOne({ _id: new Types.ObjectId(withOther.expense!.id) }) as any;
+check("the other charges' expense: the amount whole, no VAT, the note in its description, the same category, paid from the PSP", oe.totalMinor === 5_000 && oe.amountMinor === 5_000 && oe.taxMinor === 0 && /other charges: Chargeback on a card payment/.test(oe.description) && String(oe.category) === String(fe.category) && String(oe.bankAccountId) === tabby2.id && oe.status === "approved", j([oe.totalMinor, oe.amountMinor, oe.taxMinor, oe.description]));
+check("the charges' expense is as before: its VAT inside", fe.totalMinor === 1_250 && fe.taxMinor === 1_250 - Math.round(1_250 / 1.05), j([fe.totalMinor, fe.taxMinor]));
+check("the PSP account is down by all of what was settled", before7 - (await balance(tabby2.id)) === 76_250, String(before7 - (await balance(tabby2.id))));
+check("the list carries them", (await psp.listSettlements(org, tabby2.id)).find((x) => x.id === withOther.id)?.otherMinor === 5_000);
+await psp.deleteSettlement(org, tabby2.id, withOther.id);
+check("taken back: both expenses gone, the payments wait again, the balance back", !(await exps.findOne({ _id: oe._id })) && !(await exps.findOne({ _id: fe._id })) && (await psp.searchUnsettled(org, tabby2.id, {})).total === left.length && (await balance(tabby2.id)) === before7);
+const onlyOther = await psp.createSettlement(org, tabby2.id, { lineIds: ids7, date: "2026-11-16", receivedMinor: 71_250, feeMinor: 0, otherMinor: 5_000, otherNote: "Terminal rent", reference: "", notes: "" }, USER);
+check("other charges alone, no charges: one expense, the other one", onlyOther.feeMinor === 0 && !onlyOther.expense && !!onlyOther.otherExpense, j(onlyOther));
+
 await mongoose.disconnect();
 console.log(`\n${failures ? "\x1b[31m" : "\x1b[32m"}${checks - failures}/${checks} checks passed\x1b[0m`);
 process.exit(failures ? 1 : 0);

@@ -719,9 +719,13 @@ export async function takeOffRecordedPayments(row: any): Promise<RemovedPayment[
   const { deletePayment } = await import("../invoice/invoice.service");
   const { assertLineMovable } = await import("../invoice/payment-bank");
   const externalRef = `tetra:${row.externalId}`;
-  const invoices = await Invoice.find({ organizationId: row.organizationId, status: { $ne: "void" }, "payments.externalRef": externalRef })
+  // Its own reference, and — paid in several currencies (course-invoice.ts mixedParts, 2026-11-30) — its other parts'
+  // (`tetra:<id>#2`, `#3`…).
+  const ours = (ref: unknown) => ref === externalRef || String(ref ?? "").startsWith(`${externalRef}#`);
+  const refs = [externalRef, ...Array.from({ length: 9 }, (_, i) => `${externalRef}#${i + 2}`)];
+  const invoices = await Invoice.find({ organizationId: row.organizationId, status: { $ne: "void" }, "payments.externalRef": { $in: refs } })
     .select("invoiceNumber currency payments").lean<any[]>();
-  const held = invoices.flatMap((inv) => (inv.payments ?? []).filter((p: any) => p.externalRef === externalRef).map((p: any) => ({ inv, p })));
+  const held = invoices.flatMap((inv) => (inv.payments ?? []).filter((p: any) => ours(p.externalRef)).map((p: any) => ({ inv, p })));
   // All or nothing: one that can't move refuses them all.
   for (const { p } of held) await assertLineMovable(String(row.organizationId), p);
   const removed: RemovedPayment[] = [];

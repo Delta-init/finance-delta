@@ -64,6 +64,8 @@ const tetraDepositSchema = new Schema({
     currency: { type: String, uppercase: true, default: "USD" },
     receiptUrl: { type: String, default: "" },
     receiptName: { type: String, default: "" },
+    /** Paid in several currencies (2026-11-30): what this one came to in AED at the request's rates. */
+    aedMinor: { type: Number, default: undefined },
   }],
   notes: { type: String, default: "" },
   requestedAt: { type: Date },

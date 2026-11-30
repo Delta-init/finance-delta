@@ -65,6 +65,47 @@ export function rupeesTyped(row: Row, recordedMinor: number): { currency: string
   return { currency: "INR", amountMinor: rupeesMinor, rate: recordedMinor / rupeesMinor };
 }
 
+/** One part of a course payment made in several currencies, as finance records it. */
+export interface MixedPart {
+  method: PaymentMethod;
+  /** In the invoice's currency's minor units. */
+  amountMinor: number;
+  /** As it was paid, when not in the invoice's currency. */
+  original?: { currency: string; amountMinor: number; rate: number };
+  receiptUrl: string;
+}
+
+/**
+ * A course payment made in several currencies (CS Portal, the user, 2026-11-30: "1 payment in INR, 2 payment in AED"):
+ * a part per payment — its own method, its share of what is recorded (by what each came to in AED at the request's
+ * rates), and, when it isn't in the invoice's currency, what was paid in it — so rupees stay rupees (no VAT, into the
+ * rupee account) and dirhams are dirhams. Null when it isn't that — one currency, a payment without its AED value, or
+ * an accountant who approved another amount than was asked (then the figure the parts stood for has changed): it is
+ * then recorded as one payment, as before.
+ */
+export function mixedParts(row: Row, recordedMinor: number): MixedPart[] | null {
+  const list: any[] = Array.isArray(row?.payments) ? row.payments : [];
+  if (row?.type !== "BONUS" || list.length < 2 || !(recordedMinor > 0)) return null;
+  if (new Set(list.map((p) => String(p?.currency ?? "").toUpperCase())).size < 2) return null;
+  if (!list.every((p) => Number(p?.aedMinor) > 0 && Number(p?.amountMinor) > 0)) return null;
+  const asked = Number(row?.amountMinor) || 0;
+  if ((Number(row?.decision?.approvedAmountMinor ?? asked) || 0) !== asked) return null;
+  const totalAed = list.reduce((s, p) => s + Number(p.aedMinor), 0);
+  const invoiceCurrency = courseCurrencyOf(row);
+  let given = 0;
+  return list.map((p, i) => {
+    const amountMinor = i === list.length - 1 ? recordedMinor - given : Math.round((recordedMinor * Number(p.aedMinor)) / totalAed);
+    given += amountMinor;
+    const currency = String(p.currency).toUpperCase();
+    return {
+      method: methodFor(p.method),
+      amountMinor,
+      ...(currency !== invoiceCurrency ? { original: { currency, amountMinor: Number(p.amountMinor), rate: amountMinor / Number(p.amountMinor) } } : {}),
+      receiptUrl: String(p.receiptUrl ?? ""),
+    };
+  });
+}
+
 /** A course upgrade's payment, or a bonus's course payment with money paid now. */
 export function isCoursePayment(row: Row): boolean {
   if (row?.type === "COURSE_UPGRADE") return true;
@@ -387,7 +428,11 @@ export async function recordCoursePayment(row: Row, opts: { email?: boolean } = 
   // Rupees are the only other currency a request states (its dollars are CS Portal's own unit, not what the client
   // handed over — 2026-11-13: left as they are). No VAT on them, nor on Tabby DGO (2026-11-18).
   const { isVatFreePayment } = await import("../invoice/payment-tax-invoice");
-  const rupees = isVatFreePayment({ method, original }, courseCurrencyOf(row));
+  // Paid in several currencies: a payment per part, each as it was paid (mixedParts).
+  const parts = mixedParts(row, amountMinor);
+  const rupees = parts
+    ? parts.every((p) => isVatFreePayment({ method: p.method, original: p.original }, courseCurrencyOf(row)))
+    : isVatFreePayment({ method, original }, courseCurrencyOf(row));
   const email = String(row.student?.email ?? "").trim().toLowerCase();
   if (!email) return { ok: false, message: `${row.student?.name || "The student"} has no email in CS Portal, so there is no client to invoice` };
   const salespersonId = String(d.decidedById ?? "");
@@ -420,23 +465,35 @@ export async function recordCoursePayment(row: Row, opts: { email?: boolean } = 
 
     invoice = await refitEmptyInvoice(orgId, invoice, row, amountMinor, rupees);
     const paidOn = dayOf(row.coursePayment?.paidOn || row.requestedAt);
-    await recordPayment(String(orgId), String(invoice._id), {
-      method,
-      amountMinor,
-      paidOn,
-      reference: String(d.transactionId ?? ""),
-      notes: [
-        row.type === "COURSE_UPGRADE" ? "Course upgrade payment from CS Portal" : "Course payment from CS Portal",
-        row.requestedBy ? `recorded by ${row.requestedBy}` : "",
-        `approved by ${d.decidedByName || "accounts"}`,
-        row.currency === "USD" ? `${formatMoney(Number(d.approvedAmountMinor ?? row.amountMinor) || 0, "USD")} as asked` : "",
-        d.note,
-      ].filter(Boolean).join(" · ").slice(0, 1000),
-      accountName: "",
-      chargesMinor: 0,
-    }, undefined, { externalRef, proofUrl: row.screenshotUrl || "", ...(original ? { original } : {}) });
+    const notes = (extra = "") => [
+      row.type === "COURSE_UPGRADE" ? "Course upgrade payment from CS Portal" : "Course payment from CS Portal",
+      extra,
+      row.requestedBy ? `recorded by ${row.requestedBy}` : "",
+      `approved by ${d.decidedByName || "accounts"}`,
+      row.currency === "USD" ? `${formatMoney(Number(d.approvedAmountMinor ?? row.amountMinor) || 0, "USD")} as asked` : "",
+      d.note,
+    ].filter(Boolean).join(" · ").slice(0, 1000);
+    // The first part keeps the request's own reference (`tetra:<id>`) — what CS Portal, the withdrawals and a retry
+    // find it by; the others are `tetra:<id>#2`, `#3`… (takeOffRecordedPayments takes them all off).
+    const refOf = (i: number) => (i === 0 ? externalRef : `${externalRef}#${i + 1}`);
+    const toRecord = parts ?? [{ method, amountMinor, original, receiptUrl: row.screenshotUrl || "" }];
+    for (const [i, part] of toRecord.entries()) {
+      await recordPayment(String(orgId), String(invoice._id), {
+        method: part.method,
+        amountMinor: part.amountMinor,
+        paidOn,
+        reference: String(d.transactionId ?? ""),
+        notes: notes(parts ? `part ${i + 1} of ${parts.length}${part.original ? ` — ${formatMoney(part.original.amountMinor, part.original.currency)} as paid` : ""}` : ""),
+        accountName: "",
+        chargesMinor: 0,
+      }, undefined, { externalRef: refOf(i), proofUrl: part.receiptUrl || row.screenshotUrl || "", ...(part.original ? { original: part.original } : {}) });
+    }
 
-    const receipt = await issueReceipt(orgId, invoice._id, externalRef);
+    const receipts = [];
+    for (const i of toRecord.keys()) receipts.push(await issueReceipt(orgId, invoice._id, refOf(i)));
+    // The request remembers the first part's payment and receipt; the email names them all.
+    const receipt = receipts[0]!;
+    const allReceipts = receipts.map((r) => r.receiptNumber).join(", ");
     const after = await Invoice.findById(invoice._id).lean<any>();
     await TetraDepositModel.updateOne({ _id: row._id }, {
       $set: {
@@ -448,12 +505,12 @@ export async function recordCoursePayment(row: Row, opts: { email?: boolean } = 
       $push: {
         events: {
           at: new Date(), kind: "recorded", byName: "",
-          text: `${created ? "Invoice made" : "Recorded on invoice"} ${after.invoiceNumber} — ${formatMoney(amountMinor, after.currency ?? "AED")}, receipt ${receipt.receiptNumber}; ${formatMoney(after.balanceMinor ?? 0, after.currency ?? "AED")} left`,
+          text: `${created ? "Invoice made" : "Recorded on invoice"} ${after.invoiceNumber} — ${formatMoney(amountMinor, after.currency ?? "AED")}, receipt${receipts.length > 1 ? "s" : ""} ${allReceipts}; ${formatMoney(after.balanceMinor ?? 0, after.currency ?? "AED")} left`,
         },
       },
     });
     // On a pro-forma the payment's tax invoice went to the student already — it is their receipt.
-    if (opts.email !== false && !after.proforma?.at) track(emailReceipt(row, after, { receiptNumber: receipt.receiptNumber, amountMinor, paidOn, method }));
+    if (opts.email !== false && !after.proforma?.at) track(emailReceipt(row, after, { receiptNumber: allReceipts, amountMinor, paidOn, method: toRecord[0]!.method }));
     return { ok: true };
   } catch (err) {
     if (err instanceof AppError) return { ok: false, message: err.message };

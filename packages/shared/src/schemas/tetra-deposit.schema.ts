@@ -77,6 +77,9 @@ export const tetraDepositPaymentSchema = z.object({
   currency: z.string().length(3).transform((v) => v.toUpperCase()),
   receiptUrl: optionalText(1000).refine((v) => !v || /^https?:\/\//i.test(v), "Must be a web address"),
   receiptName: optionalText(200),
+  /** Paid in several currencies (CS Portal, 2026-11-30): what this payment came to in AED, at the request's rates —
+   *  so each is recorded as it was paid (tetra-deposit/course-invoice.ts mixedParts). */
+  aedMinor: z.number().int().positive().max(9_000_000_000_000).optional().catch(undefined),
 });
 export type TetraDepositPayment = z.infer<typeof tetraDepositPaymentSchema>;
 

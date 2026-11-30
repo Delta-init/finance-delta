@@ -1,6 +1,6 @@
 import { Types } from "mongoose";
 import { ACADEMY_LABELS, CRM_BONUS_CURRENCY, enrolmentAcademy, enrolmentCrm, inboundEnrolmentLanguage } from "@delta/shared";
-import type { Academy, InboundEnrolmentInput, InboundEnrolmentResult, InboundEnrolmentCourse, InboundSalesNote, StoredReceipt } from "@delta/shared";
+import type { Academy, InboundEnrolmentInput, InboundEnrolmentResult, InboundEnrolmentCourse, InboundSalesNote, InboundEnrolmentTeams, StoredReceipt } from "@delta/shared";
 import { AppError } from "../../lib/http";
 import { logger } from "../../lib/logger";
 import { Invoice } from "../invoice/invoice.model";
@@ -387,6 +387,8 @@ export async function intakeEnrolment(
         // Which sales CRM sold it, as it said — not guessed from the source,
         // which two CRMs share. Read through enrolmentCrm for the fallback.
         ...(input.crm ? { crm: input.crm } : {}),
+        // The CRM team, as the close said (2026-11-30).
+        ...(input.team ? { team: input.team } : {}),
         // The academy it was sold for — always recorded, worked out from the
         // CRM where the close did not say (the Banglore CRM's are Bangalore).
         academy: intakeAcademy(input),
@@ -466,6 +468,23 @@ function salesNoteSet(salesNote: string | undefined): Record<string, unknown> {
  * bill and everything else stay as they are, whatever state the invoice is in.
  * Null when this organization has no enrolment by that source and id.
  */
+/**
+ * The teams of enrolments already here (2026-11-30): a CRM filling in what it did not say before. Only the team is
+ * set; an enrolment this organization does not have is counted as not found.
+ */
+export async function updateEnrolmentTeams(orgId: string, input: InboundEnrolmentTeams): Promise<{ updated: number; unchanged: number; notFound: number }> {
+  let updated = 0, unchanged = 0, notFound = 0;
+  for (const item of input.items) {
+    const which = { organizationId: new Types.ObjectId(orgId), "external.source": input.source, "external.externalId": item.externalId, enrolment: { $exists: true } };
+    const r = await Invoice.updateMany({ ...which, "enrolment.team": { $ne: item.team } }, { $set: { "enrolment.team": item.team } });
+    if (r.matchedCount) updated++;
+    else if (await Invoice.countDocuments(which)) unchanged++;
+    else notFound++;
+  }
+  logger.info({ orgId, source: input.source, updated, unchanged, notFound }, "Enrolment teams filled in from the CRM");
+  return { updated, unchanged, notFound };
+}
+
 export async function updateSalesNote(
   orgId: string,
   input: InboundSalesNote,
@@ -680,6 +699,7 @@ async function resubmitReturned(
       if (declaredBalanceMinor !== undefined) doc.set("enrolment.declaredBalanceMinor", declaredBalanceMinor);
       // A CRM that says which it is says so again; one that does not leaves it.
       if (input.crm) doc.set("enrolment.crm", input.crm);
+      if (input.team) doc.set("enrolment.team", input.team);
       // The sales note as resent; a caller that sends none leaves the one there.
       for (const [path, value] of Object.entries(salesNoteSet(input.salesNote))) doc.set(path, value);
       /*

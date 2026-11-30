@@ -1,11 +1,11 @@
 import type { Request, Response } from "express";
-import { inboundEnrolmentSchema, inboundFundingRequestSchema, inboundTetraDepositSchema, inboundTetraDepositRecheckSchema, inboundBalancePaymentSchema, inboundCourseChangeSchema, inboundSalesNoteSchema } from "@delta/shared";
+import { inboundEnrolmentSchema, inboundFundingRequestSchema, inboundTetraDepositSchema, inboundTetraDepositRecheckSchema, inboundBalancePaymentSchema, inboundCourseChangeSchema, inboundSalesNoteSchema, inboundEnrolmentTeamsSchema } from "@delta/shared";
 import { asyncHandler, ok, AppError } from "../../lib/http";
 import { CRM_COMMISSION_MONTH } from "@delta/shared";
 import { payoutsForCrm } from "../crm-commission/crm-commission.service";
 import { Organization } from "../organization/organization.model";
 import { Item } from "../inventory/item.model";
-import { intakeEnrolment, updateSalesNote } from "./enrolment-intake.service";
+import { intakeEnrolment, updateEnrolmentTeams, updateSalesNote } from "./enrolment-intake.service";
 import { enrolmentStatusesFor } from "./enrolment-status.service";
 import { oldBooksPaymentsSince } from "./old-books-payments.service";
 import { fundingRequestStatuses as statusesOfFundingRequests, intakeFundingRequest } from "../budget/budget.service";
@@ -104,6 +104,12 @@ export const updateEnrolmentSalesNote = asyncHandler(async (req: Request, res: R
   const updated = await updateSalesNote(orgId, input);
   if (!updated) throw new AppError("NOT_FOUND", "No enrolment with that id here");
   ok(res, updated);
+});
+
+/** A CRM filling in the teams of enrolments it sent before it said them (2026-11-30). */
+export const updateEnrolmentTeamsFromCrm = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = await organizationOf(req);
+  ok(res, await updateEnrolmentTeams(orgId, inboundEnrolmentTeamsSchema.parse(req.body)));
 });
 
 export const takeBalancePayment = asyncHandler(async (req: Request, res: Response) => {

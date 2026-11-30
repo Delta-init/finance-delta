@@ -25,6 +25,7 @@ router.post("/enrolments/status", c.enrolmentStatuses);
 // The sales note changed in the CRM after the close (2026-10-17) — only the
 // note, never the approval or the bill.
 router.post("/enrolments/sales-note", c.updateEnrolmentSalesNote);
+router.post("/enrolments/teams", c.updateEnrolmentTeamsFromCrm);
 
 // The next payment of a part-paid enrolment, recorded in the CRM that closed it
 // (2026-10-13), for accounts to approve. Idempotent on the CRM's own id; where

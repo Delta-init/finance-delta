@@ -179,6 +179,46 @@ async function openInvoiceFor(orgId: Types.ObjectId, customerId: unknown, row: R
   return match ? { invoice: match, made: false } : null;
 }
 
+/** The course's one line on its invoice: its price, with the organization's VAT unless this payment settles it VAT-free. */
+async function pricedLine(orgId: Types.ObjectId, row: Row, amountMinor: number, rupees: boolean) {
+  const { Organization } = await import("../organization/organization.model");
+  const product = String(row.coursePayment?.product || "Course").trim();
+  const org = await Organization.findById(orgId).select("taxRates").lean<any>();
+  const taxes = ((org?.taxRates ?? []) as any[]).filter((r) => r.isDefault && r.appliesTo !== "purchases").map((r) => ({ code: r.code, rate: r.rate }));
+  const total = coursePriceAedMinor(row, amountMinor);
+  // Paid in full now, in rupees (or by Tabby DGO, 2026-11-18): those carry no VAT, so the invoice is made without any (2026-11-13).
+  const noVat = rupees && amountMinor >= total && taxes.length > 0;
+  return { total, noVat, lineItems: [{ description: row.type === "COURSE_UPGRADE" ? `${product} — course upgrade` : `${product} — course`, quantity: 1, unitPriceMinor: total, taxes: noVat ? [] : taxes }] };
+}
+
+/**
+ * An invoice made here with nothing on it takes this payment's figures (the user, 2026-11-30). A bonus approved at
+ * another amount than asked made its invoice at that amount; CS Portal corrected it, the payment came off, and
+ * the invoice stayed — empty, at the old price — so the corrected payment was "more than the balance due" by the
+ * difference, every time. With no payment left on it, it is what a new invoice would be: the price and the day paid
+ * as the request now says. One with any payment on it is left as it is, and so are an upgrade's and a sales CRM's.
+ */
+async function refitEmptyInvoice(orgId: Types.ObjectId, invoice: any, row: Row, amountMinor: number, rupees: boolean) {
+  if (row.type === "COURSE_UPGRADE" || invoice?.external?.source !== COURSE_INVOICE_SOURCE || invoice.status === "void") return invoice;
+  if ((invoice.payments ?? []).length || (Number(invoice.amountPaidMinor) || 0) > 0) return invoice;
+  const day = dayOf(row.coursePayment?.paidOn || row.requestedAt);
+  const { total, noVat, lineItems } = await pricedLine(orgId, row, amountMinor, rupees);
+  if (total === Number(invoice.totalMinor) && dayOf(invoice.issueDate) === day) return invoice;
+  const { Invoice } = await import("../invoice/invoice.model");
+  const { updateInvoice } = await import("../invoice/invoice.service");
+  const edited = await updateInvoice(String(orgId), String(invoice._id), { issueDate: day, dueDate: day, taxInclusive: true, lineItems } as never, { all: true });
+  const { vatOnPaymentsFor } = await import("../invoice/payment-tax-invoice");
+  const proforma = amountMinor < (edited.totalMinor ?? 0) && (edited.taxTotalMinor ?? 0) > 0 && await vatOnPaymentsFor(orgId);
+  const set = { ...(proforma && !invoice.proforma?.at ? { proforma: { at: new Date() } } : {}), ...(noVat ? { rupeesNoVat: { at: new Date(), taxMinor: 0 } } : {}) };
+  const unset = { ...(proforma ? {} : { proforma: "" }), ...(noVat ? {} : { rupeesNoVat: "" }) };
+  await Invoice.updateOne({ _id: invoice._id }, { ...(Object.keys(set).length ? { $set: set } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {}) });
+  const cur = invoice.currency ?? "AED";
+  await TetraDepositModel.updateOne({ _id: row._id }, {
+    $push: { events: { at: new Date(), kind: "recorded", byName: "", text: `Invoice ${invoice.invoiceNumber} had no payment on it: now ${formatMoney(total, cur)} (was ${formatMoney(Number(invoice.totalMinor) || 0, cur)}), dated ${day}` } },
+  });
+  return Invoice.findById(invoice._id).lean<any>();
+}
+
 /**
  * A new invoice for the course: its price, in AED (rupees for Bangalore), issued on the day it was paid, approved by the
  * accountant who approved the payment — and the CS Portal person who raised it as its salesperson (2026-10-30).
@@ -186,20 +226,15 @@ async function openInvoiceFor(orgId: Types.ObjectId, customerId: unknown, row: R
 async function makeInvoice(orgId: Types.ObjectId, customerId: string, salespersonId: string, row: Row, amountMinor: number, flags: string[] = [], rupees = false) {
   const { Invoice } = await import("../invoice/invoice.model");
   const { createInvoice } = await import("../invoice/invoice.service");
-  const { Organization } = await import("../organization/organization.model");
   const cp = row.coursePayment ?? {};
   const product = String(cp.product || "Course").trim();
   const upgrade = row.type === "COURSE_UPGRADE";
-  const org = await Organization.findById(orgId).select("taxRates").lean<any>();
-  const taxes = ((org?.taxRates ?? []) as any[]).filter((r) => r.isDefault && r.appliesTo !== "purchases").map((r) => ({ code: r.code, rate: r.rate }));
   const key = courseKey(row);
   // A course paid in full before and bought again: the same student and course, numbered on.
   const before = upgrade ? 0 : await Invoice.countDocuments({ organizationId: orgId, "external.source": COURSE_INVOICE_SOURCE, "external.externalId": { $regex: `^${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(#\\d+)?$` } });
   const externalId = before ? `${key}#${before + 1}` : key;
   const day = dayOf(cp.paidOn || row.requestedAt);
-  const total = coursePriceAedMinor(row, amountMinor);
-  // Paid in full now, in rupees (or by Tabby DGO, 2026-11-18): those carry no VAT, so the invoice is made without any (2026-11-13).
-  const noVat = rupees && amountMinor >= total && taxes.length > 0;
+  const { noVat, lineItems } = await pricedLine(orgId, row, amountMinor, rupees);
   const created = await createInvoice(String(orgId), {
     customerId,
     salespersonId,
@@ -214,7 +249,7 @@ async function makeInvoice(orgId: Types.ObjectId, customerId: string, salesperso
       courseCurrencyOf(row) === "INR" ? `Bangalore — rupees at ${inrPerAedOf(row).toFixed(4)} per AED, CS Portal's rate` : "",
     ].filter(Boolean).join(" · "),
     taxInclusive: true,
-    lineItems: [{ description: upgrade ? `${product} — course upgrade` : `${product} — course`, quantity: 1, unitPriceMinor: total, taxes: noVat ? [] : taxes }],
+    lineItems,
   } as never, { all: true });
   // Part paid, with VAT on payments received: a pro-forma — this payment and each after it gets its own tax invoice.
   const { vatOnPaymentsFor } = await import("../invoice/payment-tax-invoice");
@@ -383,6 +418,7 @@ export async function recordCoursePayment(row: Row, opts: { email?: boolean } = 
       });
     }
 
+    invoice = await refitEmptyInvoice(orgId, invoice, row, amountMinor, rupees);
     const paidOn = dayOf(row.coursePayment?.paidOn || row.requestedAt);
     await recordPayment(String(orgId), String(invoice._id), {
       method,

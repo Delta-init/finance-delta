@@ -532,6 +532,40 @@ step("The transaction ID is the payment's reference: required unless cash, and i
   check("…nor one the approver records as cash", pickedCash === "approved", pickedCash);
 }
 
+/* ── An empty invoice takes the corrected figures (2026-11-30) ─────────── */
+step("An invoice made here with no payment left on it takes the corrected payment's price and day");
+{
+  const s = student("STU-REFIT");
+  const full = (over: Record<string, unknown> = {}) => arrive({ type: "BONUS", amountMinor: 300_272, currency: "USD", student: s, coursePayment: { product: "MSNR", kind: "full", withBonus: true, bonusUsd: 3000, price: 3000, priceCurrency: "USD", paidBeforeAed: 0, balanceAed: 0, paidTodayAed: 11_020, paidOn: "2026-11-30", ...over } });
+  const decideAt = (id: string, amountMinor: number, transactionId: string) =>
+    svc.decideTetraDeposit(auth as never, id, { decision: "approved", amountMinor, transactionId, paymentMethod: "", mt5Login: "", note: "" } as never).then(() => "approved", (e: Error) => e.message);
+  // Approved at $3,000, not the $3,002.72 asked: converted, AED 11,010 — and the invoice made at that.
+  const first = await full();
+  const a = await decideAt(first.id, 300_000, "TX-REFIT-1");
+  const made = await invoiceOf(first.id);
+  check("approved at another amount: the invoice is made at AED 11,010 and paid", a === "approved" && made?.totalMinor === 1_101_000 && made?.balanceMinor === 0, `${a} ${j([made?.totalMinor, made?.balanceMinor])}`);
+  // Corrected in CS Portal: its payment comes off, the invoice stays — empty, at the old price.
+  await Invoice.updateOne({ _id: made._id }, { $set: { payments: [], amountPaidMinor: 0, balanceMinor: made.totalMinor, status: "sent" } });
+  const again = await full({ paidOn: "2026-11-29" });
+  const b = await decideAt(again.id, 300_272, "TX-REFIT-2");
+  const after = await Invoice.findById(made._id).lean<any>();
+  check("the corrected AED 11,020 is approved, not \"more than the balance due\"", b === "approved", b);
+  check("…on the same invoice, now AED 11,020 and paid in full", String((await row(again.id))?.courseInvoice?.invoiceId) === String(made._id) && after?.totalMinor === 1_102_000 && after?.balanceMinor === 0 && after?.status === "paid" && after?.payments?.length === 1 && after.payments[0].amountMinor === 1_102_000, j([after?.totalMinor, after?.balanceMinor, after?.status, after?.payments?.length]));
+  check("…dated the day it was paid", new Date(after?.issueDate).toISOString().slice(0, 10) === "2026-11-29", String(after?.issueDate));
+  check("…and no second invoice for the course", (await Invoice.countDocuments({ "external.externalId": made.external.externalId })) === 1);
+  check("…the request's history says the invoice was re-priced", ((await row(again.id))?.events ?? []).some((e: any) => /had no payment on it: now AED 11,020\.00 \(was AED 11,010\.00\)/.test(e.text)), j((await row(again.id))?.events?.map((e: any) => e.text)));
+
+  // One with a payment on it is left alone: more than is left is still refused.
+  const s2x = student("STU-REFIT2");
+  const p1 = await arrive({ type: "BONUS", amountMinor: 54_496, currency: "USD", student: s2x, coursePayment: bonusCp({ paidTodayAed: 2000, balanceAed: 3000, paidOn: "2026-11-20" }) });
+  await decideAt(p1.id, 54_496, "TX-REFIT-3");
+  const part = await invoiceOf(p1.id);
+  const p2 = await arrive({ type: "BONUS", amountMinor: 100_000, currency: "USD", student: s2x, coursePayment: bonusCp({ kind: "full", paidTodayAed: 3670, balanceAed: 0, paidBeforeAed: 2000, paidOn: "2026-11-21" }) });
+  const c = await decideAt(p2.id, 100_000, "TX-REFIT-4");
+  const partAfter = await Invoice.findById(part._id).lean<any>();
+  check("an invoice with a payment on it keeps its price: more than is left is refused, and it stays pending", /more than the balance due of AED 3,000\.00/.test(c) && partAfter?.totalMinor === 500_000 && (await row(p2.id))?.status === "pending", `${c} ${j(partAfter?.totalMinor)}`);
+}
+
 await mongoose.disconnect();
 await tc.close();
 console.log(`\n${failures ? "\x1b[31m" : "\x1b[32m"}${checks - failures}/${checks} checks passed\x1b[0m`);

@@ -895,6 +895,11 @@ export const inboundEnrolmentSchema = z.object({
    * Dubai. Fixed per close — a resubmit cannot change it.
    */
   academy: z.enum(ACADEMIES).optional(),
+  /**
+   * The sales team the lead was in at the close, by its name in the CRM (the user, 2026-11-30: Remote CRM split by
+   * team in the reports). Shown beside the CRM; a resubmit sends it again.
+   */
+  team: z.string().trim().max(80).optional(),
 
   customer: z.object({
     name: z.string().min(1).max(120),
@@ -975,6 +980,16 @@ export type InboundEnrolmentInput = z.infer<typeof inboundEnrolmentSchema>;
  * source and externalId the enrolment came with, and the note as it is now
  * (empty clears it). Changes nothing else — not the approval, not the bill.
  */
+/**
+ * The team of enrolments already with finance (2026-11-30): a CRM fills in the teams of closes sent before it said
+ * them. Only the team changes — nothing else on the invoice.
+ */
+export const inboundEnrolmentTeamsSchema = z.object({
+  source: z.string().min(1).max(40).default("crm"),
+  items: z.array(z.object({ externalId: z.string().min(1).max(120), team: z.string().trim().min(1).max(80) })).min(1).max(500),
+});
+export type InboundEnrolmentTeams = z.infer<typeof inboundEnrolmentTeamsSchema>;
+
 export const inboundSalesNoteSchema = z.object({
   externalId: z.string().min(1).max(120),
   source: z.string().min(1).max(40).default("crm"),

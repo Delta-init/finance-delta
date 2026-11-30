@@ -282,6 +282,8 @@ const invoiceSchema = new Schema(
               Absent on enrolments typed here and on those from before 2026-10-10;
               read through enrolmentAcademy. */
           academy: { type: String, enum: [...ACADEMIES] },
+          /** The CRM team the lead was in at the close, by name (2026-11-30). Absent before CRMs said it. */
+          team: String,
         },
         { _id: false },
       ),

@@ -244,6 +244,21 @@ const EXPENSE_DIMENSION_KEYS: readonly ExpenseDimension[] = ["category", "subcat
 const REVENUE_DIMENSION_KEYS: readonly RevenueDimension[] = ["salesperson", "department", "course", "customer", "crm", "academy", "method", "bank", "status", "month"];
 const INVOICE_STATUS: Record<string, string> = { paid: "Paid", partial: "Part paid", sent: "Not paid", viewed: "Not paid", overdue: "Overdue" };
 
+/** Between a CRM's key and its team in the Revenue report's CRM list (2026-11-30): "remote|team:AI Academy". */
+const TEAM_SEP = "|team:";
+
+/**
+ * The Revenue report's CRM, with the Remote CRM split by the team the lead was in at the close (the user, 2026-11-30:
+ * "remote crm split as team wise"). Asking for "remote" still finds every Remote team (keeps1). Other reports keep
+ * the CRM whole.
+ */
+function crmTeamOf(inv: any): { key: string; name: string } {
+  const crm = crmOf(inv);
+  if (crm.key !== "remote") return crm;
+  const team = String(inv.enrolment?.team ?? "").trim();
+  return team ? { key: `remote${TEAM_SEP}${team}`, name: `${crm.name} — ${team}` } : { key: `remote${TEAM_SEP}`, name: `${crm.name} — no team` };
+}
+
 /** Which CRM an invoice came from — or typed in finance. */
 export function crmOf(inv: any): { key: string; name: string } {
   const crm = enrolmentCrm(inv.enrolment?.crm, inv.external?.source);
@@ -432,7 +447,7 @@ async function revenueRecords(orgId: string, q: AnalysisQuery, names: Names, dep
   const inRange = (d: Date | string | undefined) => !!d && (!q.from || new Date(d) >= startOf(q.from)) && (!q.to || new Date(d) <= endOf(q.to));
   const banks = await bankNames(orgId);
 
-  const SELECT = "invoiceNumber customerId customerName salespersonId salespersonName issueDate status currency totalMinor baseTotalMinor balanceMinor exchangeRate payments enrolment.course enrolment.crm enrolment.academy external.source lineItems.description proforma";
+  const SELECT = "invoiceNumber customerId customerName salespersonId salespersonName issueDate status currency totalMinor baseTotalMinor balanceMinor exchangeRate payments enrolment.course enrolment.crm enrolment.academy enrolment.team external.source lineItems.description proforma";
   const credits = await CreditNote.find({ organizationId: org, status: { $in: ["issued", "applied"] }, ...(ranged ? { issuedAt: range } : {}) })
     .select("creditNoteNumber invoiceId customerName issuedAt totalMinor reason").lean<any[]>();
   const invoiceFilter: Record<string, unknown> = { organizationId: org, status: { $nin: ["draft", "void"] } };
@@ -448,7 +463,7 @@ async function revenueRecords(orgId: string, q: AnalysisQuery, names: Names, dep
   const invoiceDims = (inv: any, date: string): Record<string, string> => {
     const sp = inv.salespersonId ? String(inv.salespersonId) : NONE;
     const dept = deptOf.get(sp) ?? NONE;
-    const crm = crmOf(inv);
+    const crm = crmTeamOf(inv);
     const course = String(inv.enrolment?.course || inv.lineItems?.[0]?.description || "").trim();
     const academy = (ACADEMIES as readonly string[]).includes(inv.enrolment?.academy) ? inv.enrolment.academy : NONE;
     return {
@@ -575,6 +590,8 @@ export function analysisFilters(query: Record<string, unknown>, allowed: readonl
 const ANY_OF = "\u001f";
 const MANY = 50;
 /** Whether a record's key in a dimension is the one asked for, or one of the several. */
-const keeps1 = (asked: string, key: string) => (asked.includes(ANY_OF) ? asked.split(ANY_OF).includes(key) : asked === key);
+/** One filter value against a record's: equal — or a CRM asked for as a whole ("remote") against one of its teams. */
+const match1 = (asked: string, key: string) => asked === key || (!asked.includes(TEAM_SEP) && key.startsWith(`${asked}${TEAM_SEP}`));
+const keeps1 = (asked: string, key: string) => (asked.includes(ANY_OF) ? asked.split(ANY_OF).some((a) => match1(a, key)) : match1(asked, key));
 
 export { EXPENSE_DIMENSION_KEYS, REVENUE_DIMENSION_KEYS };

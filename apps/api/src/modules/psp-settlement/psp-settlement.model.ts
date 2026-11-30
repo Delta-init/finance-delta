@@ -4,6 +4,7 @@ import { Schema, model, Types, type InferSchemaType } from "mongoose";
  * A PSP settlement (the user, 2026-11-06): the provider paid some of the payments in its account on to a bank, less
  * its fee. Recorded as the money-in lines it covers, a transfer of what arrived from the PSP account to the bank, and
  * the fee — what was settled less what arrived — as an expense paid from the PSP account. Deleting it undoes all three.
+ * Since 2026-11-30 it may also carry other charges with a note — an expense of their own, undone with the rest.
  */
 const pspSettlementSchema = new Schema(
   {
@@ -25,6 +26,11 @@ const pspSettlementSchema = new Schema(
     transferId: { type: Schema.Types.ObjectId, default: null },
     expenseId: { type: Schema.Types.ObjectId, default: null },
     expenseNumber: { type: String, default: "" },
+    /** What else the provider took off it beside its charges, what for, and the expense it was booked as (2026-11-30). */
+    otherMinor: { type: Number, default: 0 },
+    otherNote: { type: String, default: "" },
+    otherExpenseId: { type: Schema.Types.ObjectId, default: null },
+    otherExpenseNumber: { type: String, default: "" },
     reference: { type: String, default: "" },
     notes: { type: String, default: "" },
     createdById: { type: Schema.Types.ObjectId, default: null },

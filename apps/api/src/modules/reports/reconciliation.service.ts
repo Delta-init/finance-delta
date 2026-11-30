@@ -199,6 +199,9 @@ function pspOf(d: Data, base: string, from: string, to: string, asOf: string, to
       const fee = Number(s.feeMinor) || 0;
       const vat = psp.feeVatPct ? Math.round(fee - fee / (1 + psp.feeVatPct / 100)) : 0;
       rows.push(row(currency, { id: `fee:${s._id}`, date: day(s.date), section: "fees", line: String(a._id), amountMinor: fee, title: s.number, account: name, category: "Charges", detail: vat ? `of which VAT ${(vat / 100).toFixed(2)} at ${psp.feeVatPct}%` : "no VAT rate on the account", href: `/psp-settlements` }));
+      // A settlement's other charges (2026-11-30): with the charges, said to be so, no VAT taken out of them.
+      const other = Number(s.otherMinor) || 0;
+      if (other) rows.push(row(currency, { id: `other:${s._id}`, date: day(s.date), section: "fees", line: String(a._id), amountMinor: other, title: s.number, account: name, category: "Other charges", detail: String(s.otherNote ?? ""), href: `/psp-settlements` }));
       if (vat) rows.push(row(currency, { id: `vat:${s._id}`, date: day(s.date), section: "fee_vat", line: String(a._id), amountMinor: vat, title: s.number, account: name, category: "VAT on charges", href: `/psp-settlements` }));
       rows.push(row(currency, { id: `set:${s._id}`, date: day(s.date), section: "settled", line: String(a._id), amountMinor: Number(s.receivedMinor) || 0, title: s.number, account: name, category: `Settled to ${s.bankAccountName}`, href: `/psp-settlements` }));
       const covered = (s.lineIds ?? []).map((id: unknown) => d.lineById.get(String(id))).filter(Boolean) as { date: Date; amountMinor: number }[];
@@ -211,7 +214,7 @@ function pspOf(d: Data, base: string, from: string, to: string, asOf: string, to
       }
       const diffs: [string, number][] = [];
       if (linesGross !== (Number(s.grossMinor) || 0)) diffs.push(["Settlement gross ≠ the payments it covers", (Number(s.grossMinor) || 0) - linesGross]);
-      if ((Number(s.grossMinor) || 0) - fee !== (Number(s.receivedMinor) || 0)) diffs.push(["Gross − charges ≠ received", (Number(s.grossMinor) || 0) - fee - (Number(s.receivedMinor) || 0)]);
+      if ((Number(s.grossMinor) || 0) - fee - other !== (Number(s.receivedMinor) || 0)) diffs.push(["Gross − charges ≠ received", (Number(s.grossMinor) || 0) - fee - other - (Number(s.receivedMinor) || 0)]);
       if (!s.transferId) diffs.push(["No transfer to the bank recorded", Number(s.receivedMinor) || 0]);
       for (const [what, amount] of diffs) rows.push(flag(row(currency, { id: `pdiff:${s._id}:${what}`, date: day(s.date), section: "differences", line: String(a._id), amountMinor: amount, title: s.number, account: name, category: what, href: `/psp-settlements` }), "PSP settlement difference", "high", "confirmed", "PSP settlements", "Open the settlement and check it against the provider's report.", today));
     }

@@ -253,6 +253,7 @@ export function PspPanel({ account, canWrite }: { account: BankAccount; canWrite
                   <th className="px-3 py-2 text-right font-medium">Settled</th>
                   <th className="px-3 py-2 text-right font-medium">Arrived in {p.settlementAccountName}</th>
                   <th className="px-3 py-2 text-right font-medium">Charges</th>
+                  <th className="px-3 py-2 text-right font-medium">Other charges</th>
                   <th className="px-3 py-2" />
                 </tr>
               </thead>
@@ -270,6 +271,15 @@ export function PspPanel({ account, canWrite }: { account: BankAccount; canWrite
                       <MoneyDisplay minor={x.feeMinor} currency={x.currency} />
                       {x.expense && <Link href={`/expenses/${x.expense.id}`} className="block text-xs text-primary hover:underline">{x.expense.number}</Link>}
                     </td>
+                    <td className="px-3 py-2 text-right tabular-nums">
+                      {x.otherMinor ? (
+                        <>
+                          <MoneyDisplay minor={x.otherMinor} currency={x.currency} />
+                          {x.otherNote && <span className="block max-w-[16rem] truncate text-xs text-foreground-muted" title={x.otherNote}>{x.otherNote}</span>}
+                          {x.otherExpense && <Link href={`/expenses/${x.otherExpense.id}`} className="block text-xs text-primary hover:underline">{x.otherExpense.number}</Link>}
+                        </>
+                      ) : <span className="text-foreground-muted">—</span>}
+                    </td>
                     <td className="px-3 py-2 text-right">
                       {canWrite && (
                         <button
@@ -277,7 +287,7 @@ export function PspPanel({ account, canWrite }: { account: BankAccount; canWrite
                           className="text-foreground-muted hover:text-danger"
                           title="Take this settlement back"
                           onClick={async () => {
-                            if (!confirm(`Take ${x.number} back? Its transfer to ${x.bankAccountName} and its charges expense are removed, and its payments wait to be settled again.`)) return;
+                            if (!confirm(`Take ${x.number} back? Its transfer to ${x.bankAccountName} and its charges ${x.otherMinor ? "and other charges expenses" : "expense"} are removed, and its payments wait to be settled again.`)) return;
                             try { await del.mutateAsync(x.id); toast.success(`${x.number} taken back`); }
                             catch (e) { toast.error(e instanceof ApiError ? e.message : "Could not take it back"); }
                           }}
@@ -320,6 +330,10 @@ function SettlementDialog({ account, onClose }: { account: BankAccount; onClose:
   // was typed in last is the one kept; the other follows it, also when other payments are picked. Nothing is guessed.
   const [typed, setTyped] = useState<{ box: "charges" | "received"; text: string } | null>(null);
   const [reference, setReference] = useState("");
+  // Other charges (2026-11-30): what else the provider took off this settlement, and what for — a chargeback, a
+  // terminal's rent. They come off what was settled beside the charges, and are booked as an expense of their own.
+  const [otherText, setOtherText] = useState("");
+  const [otherNote, setOtherNote] = useState("");
 
   const matches = found?.rows ?? [];
   const shown = matches.slice(0, limit);
@@ -327,22 +341,26 @@ function SettlementDialog({ account, onClose }: { account: BankAccount; onClose:
   const chosen = useMemo(() => [...picked.values()], [picked]);
   const gross = chosen.reduce((a, l) => a + l.amountMinor, 0);
   const typedMinor = typed && typed.text.trim() !== "" && Number.isFinite(Number(typed.text)) && Number(typed.text) >= 0 ? Math.round(Number(typed.text) * 100) : null;
-  const fee = typedMinor === null ? null : typed!.box === "charges" ? typedMinor : gross - typedMinor;
-  const receivedMinor = fee === null ? null : gross - fee;
+  const otherBad = otherText.trim() !== "" && !(Number.isFinite(Number(otherText)) && Number(otherText) >= 0);
+  const other = otherText.trim() === "" || otherBad ? 0 : Math.round(Number(otherText) * 100);
+  const fee = typedMinor === null ? null : typed!.box === "charges" ? typedMinor : gross - other - typedMinor;
+  const receivedMinor = fee === null ? null : gross - other - fee;
   const boxText = (box: "charges" | "received", minor: number | null) => (typed?.box === box ? typed.text : minor === null || chosen.length === 0 ? "" : (minor / 100).toFixed(2));
   const problem = chosen.length === 0 || fee === null || receivedMinor === null ? ""
-    : fee < 0 ? "More arrived than the payments picked come to. Pick the rest of what was settled."
-    : receivedMinor <= 0 ? "The charges can't take all of what was settled." : "";
+    : otherBad ? "The other charges must be an amount, 0 or more."
+    : fee < 0 ? (other > 0 ? "What arrived and the other charges come to more than the payments picked. Pick the rest of what was settled." : "More arrived than the payments picked come to. Pick the rest of what was settled.")
+    : receivedMinor <= 0 ? "The charges can't take all of what was settled."
+    : other > 0 && !otherNote.trim() ? "Say what the other charges are for." : "";
   const vatInFee = fee !== null && fee > 0 ? pspChargesVatMinor(fee, p.feeVatPct) : 0;
   const allMatching = matches.length > 0 && matches.every((l) => picked.has(l.id));
   const toggle = (l: PspUnsettledLine) => setPicked((prev) => { const n = new Map(prev); if (n.has(l.id)) n.delete(l.id); else n.set(l.id, l); return n; });
-  const ready = chosen.length > 0 && fee !== null && receivedMinor !== null && fee >= 0 && receivedMinor > 0 && !!date;
+  const ready = chosen.length > 0 && fee !== null && receivedMinor !== null && fee >= 0 && receivedMinor > 0 && !!date && !otherBad && (other === 0 || !!otherNote.trim());
 
   async function save() {
     if (fee === null || receivedMinor === null) return;
     try {
-      const s = await create.mutateAsync({ lineIds: chosen.map((l) => l.id), date, receivedMinor, feeMinor: fee, reference: reference.trim(), notes: "" });
-      toast.success(`${s.number} recorded — ${formatMoney(s.receivedMinor, cur)} to ${s.bankAccountName}${s.feeMinor ? `, charges ${formatMoney(s.feeMinor, cur)}` : ", no charges"}`);
+      const s = await create.mutateAsync({ lineIds: chosen.map((l) => l.id), date, receivedMinor, feeMinor: fee, otherMinor: other, otherNote: other > 0 ? otherNote.trim() : "", reference: reference.trim(), notes: "" });
+      toast.success(`${s.number} recorded — ${formatMoney(s.receivedMinor, cur)} to ${s.bankAccountName}${s.feeMinor ? `, charges ${formatMoney(s.feeMinor, cur)}` : ", no charges"}${s.otherMinor ? `, other charges ${formatMoney(s.otherMinor, cur)}` : ""}`);
       onClose();
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : "Could not record the settlement");
@@ -463,8 +481,25 @@ function SettlementDialog({ account, onClose }: { account: BankAccount; onClose:
               <Input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={100} placeholder="Settlement or transfer id" />
             </div>
           </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="space-y-1">
+              <Label htmlFor="psp-other">Other charges ({cur})</Label>
+              <Input
+                id="psp-other" type="number" min={0} step="0.01" inputMode="decimal" placeholder="If any"
+                value={otherText} onChange={(e) => setOtherText(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1 sm:col-span-1 lg:col-span-3">
+              <Label htmlFor="psp-other-note">Note — what the other charges are for{other > 0 ? " *" : ""}</Label>
+              <Input
+                id="psp-other-note" value={otherNote} onChange={(e) => setOtherNote(e.target.value)} maxLength={300}
+                placeholder="A chargeback, the terminal's rent, a refund it paid…" disabled={other === 0}
+              />
+            </div>
+          </div>
           <p className="text-xs text-foreground-muted">
             Type the charges or what arrived, from the provider&apos;s settlement statement — the other fills itself. Nothing is worked out from a rate.
+            Other charges are anything else it took off: they come off what arrived too, and are booked as an expense of their own with the note.
           </p>
 
           <div className="rounded-lg border border-border bg-surface-muted p-3 text-sm">
@@ -481,6 +516,12 @@ function SettlementDialog({ account, onClose }: { account: BankAccount; onClose:
                   </span>
                   <MoneyDisplay minor={Math.max(0, fee)} currency={cur} className="font-medium" />
                 </div>
+                {other > 0 && (
+                  <div className="flex justify-between gap-3">
+                    <span className="min-w-0 truncate text-foreground-muted">Other charges booked as an expense{otherNote.trim() ? ` — ${otherNote.trim()}` : ""}</span>
+                    <MoneyDisplay minor={other} currency={cur} className="font-medium" />
+                  </div>
+                )}
                 <div className="flex justify-between border-t border-border pt-1 mt-1">
                   <span className="text-foreground-muted">Arrives in {p.settlementAccountName}</span>
                   <MoneyDisplay minor={Math.max(0, receivedMinor)} currency={cur} className="font-semibold text-success" />

@@ -1,4 +1,5 @@
 import { Types } from "mongoose";
+import { MENTORS_CRM } from "@delta/shared";
 import { AppError } from "../../lib/http";
 import { hrmsClient, type HrmsAdjustmentOutcome, type HrmsSettle } from "../../lib/hrms-client";
 import { CommissionRecord } from "../commission/commission-record.model";
@@ -466,13 +467,14 @@ const monthName = (m: string) =>
 /**
  * The sales CRMs' commission for this run's people (2026-11-01: "commission through payroll"): every month a manager
  * approved on the CRM commission page and nobody has paid — this run's month and any before it — found on the run by
- * the person's CRM email (an employee's email here), in the line's currency. One addition per CRM month, at the
+ * the person's CRM email (an employee's email here), in the line's currency. Mentors' meeting fees are paid on that page,
+ * never here (2026-12-03). One addition per CRM month, at the
  * approved figure.
  */
 async function stageCrmCommission(orgId: string, run: PayrollRunDoc, actor: { userId: string }, actorName: string, staged: Staged): Promise<{ note: string; payoutIds: Types.ObjectId[] }> {
   // Free, or this run's from a pull whose save failed — but never one already on this run (validation, 2026-11-27).
   const onRun = new Set(run.adjustments.flatMap((a) => (a.crmPayoutIds ?? []).map(String)));
-  const payouts = (await CrmCommissionPayout.find({ state: "approved", payrollRunId: { $in: [null, run._id] }, month: { $lte: run.period } }).sort({ month: 1 }).lean<any[]>())
+  const payouts = (await CrmCommissionPayout.find({ state: "approved", crm: { $ne: MENTORS_CRM }, payrollRunId: { $in: [null, run._id] }, month: { $lte: run.period } }).sort({ month: 1 }).lean<any[]>())
     .filter((p) => !onRun.has(String(p._id)));
   if (!payouts.length) return { note: "", payoutIds: [] };
   // Each person's CRM email, from Root, a month at a time.

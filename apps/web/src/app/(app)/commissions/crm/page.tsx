@@ -24,6 +24,8 @@ import {
 } from "@/features/crm-commission/api";
 import { InvoiceDetail } from "@/features/invoices/InvoiceDetail";
 import { useOrganization } from "@/features/organization/api";
+import { ExportCommissionButton } from "@/features/commission-export/ExportCommissionButton";
+import { crmCommissionSheets } from "@/features/commission-export/sheets";
 import { useBankAccounts } from "@/features/banking/api";
 
 /*
@@ -69,9 +71,10 @@ export default function CrmCommissionPage() {
         title="CRM commission"
         description="Each sales CRM's commission payable for the month, as the CRM's My Pay works it out (commission earned × the slab level's %). A manager approves a person's month, then accounts mark it paid with the receipt."
         action={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 sm:max-w-[260px] sm:justify-end xl:max-w-none">
             <Label htmlFor="crm-commission-month" className="text-sm text-foreground-muted">Month</Label>
             <Input id="crm-commission-month" type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} className="w-[170px]" />
+            <ExportCommissionButton filename={`crm-commission-${month}`} sheets={data && !error && data.month === month ? () => crmCommissionSheets(data) : null} />
           </div>
         }
       />

@@ -74,6 +74,7 @@ const root = {
     ] },
     { code: "banglore", name: "Banglore CRM", currency: "INR", error: "No database URI configured", total: 0, payableTotal: null, payError: null, pending: { progress: 0, waiting: 0 }, people: [] },
   ] as any[],
+  mentors: undefined as any,
 };
 const server = http.createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://x");
@@ -82,7 +83,7 @@ const server = http.createServer((req, res) => {
   const send = (code: number, body: unknown) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
   if (root.mode === "old" || url.pathname !== "/api/v1/service/crm-commission") return send(404, { success: false, message: "Route not found" });
   if (!signed) return send(401, { success: false, message: "Invalid service credential" });
-  send(200, { success: true, message: "CRM commission", data: { month: url.searchParams.get("month"), crms: root.crms } });
+  send(200, { success: true, message: "CRM commission", data: { month: url.searchParams.get("month"), crms: root.crms, ...(root.mentors ? { mentors: root.mentors } : {}) } });
 });
 await new Promise<void>((ok) => server.listen(PORT, "127.0.0.1", ok));
 
@@ -344,6 +345,44 @@ check("the CRM's rupee figure moves after approval: flagged on the rupee part on
 root.crms[0].people = root.crms[0].people.filter((p: any) => p.userId !== INA && p.userId !== OMAR);
 const gone9 = (await deltaNow()).people.find((p) => p.userId === INA);
 check("both parts still shown once the sales are gone", gone9?.state === "paid" && gone9.inr?.state === "paid" && gone9.inr.changed, j(gone9));
+
+/* ── 10 ── */
+step("10. Mentors' meeting fees (2026-12-03)");
+const mentorsNow = async () => (await svc.crmCommissionMonth(ORG, MONA, ["commission:write"], false, M)).mentors;
+const VIN = "mentor.vin@e2e-crmcomm.test", WAI = "mentor.wai@e2e-crmcomm.test";
+check("an older Root: the mentors say it needs updating, the CRMs still answer", /needs updating/.test((await mentorsNow()).error ?? "")
+  && /needs updating/.test(await refusal(approve(MONA, VIN, "mentors"))));
+const mline = (student: string, crm: string, amount: number, waiting = 0) => ({ ...line("mentor", amount, student), waiting, crm, crmName: crm === "delta" ? "Sales CRM" : "Draw", salesName: "Ria", tlName: "", cuts: [{ role: "sales", name: "Ria", amount: 30 }, { role: "sm", name: "Abrar", amount: 5 }] });
+root.mentors = { error: "Draw can't be read right now", total: 105, waitingTotal: 35, people: [
+  { email: VIN, name: "Mentor Vin", amount: 70, waiting: 0, sales: 2, lines: [mline("S1", "delta", 35), mline("D1", "draw", 35)] },
+  { email: WAI, name: "Mentor Wai", amount: 0, waiting: 35, sales: 1, lines: [mline("S2", "delta", 0, 35)] },
+] };
+check("a CRM that can't be read: shown, but nothing is approved short", (await mentorsNow()).people.every((p) => !p.payableKnown) && /can't be read/.test(await refusal(approve(MONA, VIN, "mentors"))));
+root.mentors.error = null;
+let ms = await mentorsNow();
+let vin = ms.people.find((p) => p.userId === VIN)!;
+check("one mentor, two CRMs: AED 70, whole — no slab level", vin.amountMinor === 7000 && vin.percent === null && vin.sales === 2 && vin.state === "earned" && ms.totalMinor === 10500, j(vin));
+check("each line's invoice is its own CRM's", vin.lines[0]!.collectedMinor === 200000 && vin.lines[0]!.cuts?.length === 2 && vin.lines[0]!.crmName === "Sales CRM", j(vin.lines[0]));
+check("accounts can't approve it", /Manager/.test(await refusal(approve(ASHA, VIN, "mentors"))));
+check("nothing to approve while the client is still paying", /still paying/.test(await refusal(approve(MONA, WAI, "mentors"))));
+check("not paid before it is approved", /approve it first/.test(await refusal(pay(VIN, ORG, { crm: "mentors" }))));
+await approve(MONA, VIN, "mentors");
+check("approved once: a second approval is refused", /already approved/.test(await refusal(approve(MONA, VIN, "mentors"))));
+check("two approvals at once make one payout", (await (async () => { await svc.revokeCrmCommission(ORG, MONA, false, { crm: "mentors", month: M, userId: VIN });
+  const r = await Promise.allSettled([approve(MONA, VIN, "mentors"), approve(MONA, VIN, "mentors")]); return r.filter((x) => x.status === "fulfilled").length; })()) === 1
+  && await mongoose.connection.db!.collection("crmcommissionpayouts").countDocuments({ key: `mentors:${M}:${VIN}` }) === 1);
+root.mentors.people[0].amount = 105;
+vin = (await mentorsNow()).people.find((p) => p.userId === VIN)!;
+check("a sale added after approval: flagged, the approved amount kept", vin.changed && vin.payout?.amountMinor === 7000 && vin.amountMinor === 10500);
+const mPaid = await Promise.allSettled([pay(VIN, ORG, { crm: "mentors" }), pay(VIN, ORG, { crm: "mentors" })]);
+check("two payments at once: one goes through", mPaid.filter((x) => x.status === "fulfilled").length === 1, j(mPaid));
+const mExp = await Expense.find({ description: /^Mentor meeting commission .*Mentor Vin/ }).lean<any[]>();
+check("one paid expense of AED 70", mExp.length === 1 && mExp[0].totalMinor === 7000 && mExp[0].currency === "AED" && /\(mentor\)/.test(mExp[0].notes), j(mExp));
+check("not from another organization either", /paid already/.test(await refusal(pay(VIN, OTHER, { crm: "mentors" }))));
+check("paid can't be taken back", /paid already/.test(await refusal(svc.revokeCrmCommission(ORG, MONA, false, { crm: "mentors", month: M, userId: VIN }))));
+root.mentors.people = [];
+check("its sales gone: the paid mentor still shows", (await mentorsNow()).people.some((p) => p.userId === VIN && p.state === "paid" && p.changed));
+check("no mentor row reaches a CRM's My Pay", !(await svc.payoutsForCrm("delta", M)).some((x) => x.userId === VIN));
 
 /* ── 5 ── */
 step("5. Root not set up, out of date, down");

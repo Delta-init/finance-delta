@@ -199,7 +199,7 @@ async function planOrg(orgId: Types.ObjectId, orgName: string): Promise<{ plan: 
   const hints = new Map<string, Target>();
   for (const p of await CrmCommissionPayout.find({ organizationId: orgId, expenseId: { $ne: null } }).select("expenseId roles").lean<any[]>()) {
     const tlOnly = (p.roles ?? []).length > 0 && (p.roles as string[]).every((r) => r === "tl");
-    hints.set(String(p.expenseId), ["sales_commission", tlOnly ? "team_leader_commission" : "sales_commission"]);
+    hints.set(String(p.expenseId), ["sales_commission", (p.roles ?? []).includes("mentor") ? "mentor_commission" : tlOnly ? "team_leader_commission" : "sales_commission"]);
   }
   for (const run of await PayrollRun.find({ organizationId: orgId, "payments.expenseId": { $ne: null } }).select("payments.expenseId").lean<any[]>()) {
     for (const p of run.payments ?? []) if (p.expenseId) hints.set(String(p.expenseId), ["payroll_benefits", "basic_salary"]);

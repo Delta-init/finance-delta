@@ -14,12 +14,21 @@ import { expensePaymentMethodSchema } from "./expense.schema";
  * One payout per CRM, month and person across all of finance: it can never be paid twice.
  */
 
+/**
+ * The mentors' meeting fees (the user, 2026-12-03: "add the mentor commission showing on this page also"): listed like a
+ * CRM of their own, under this code — a person is a mentor, by email, with every CRM's sales together. A fee is what the
+ * CRM took off the salesperson's, team leader's and sales manager's lines: always AED, paid whole (no slab level), here
+ * and never through payroll.
+ */
+export const MENTORS_CRM = "mentors";
+
 export const CRM_COMMISSION_MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 const who = {
   crm: z.string().trim().min(1).max(40),
   month: z.string().regex(CRM_COMMISSION_MONTH, "month is YYYY-MM"),
-  userId: z.string().trim().min(1).max(64),
+  /** The CRM's user — a mentor's email, under MENTORS_CRM. */
+  userId: z.string().trim().min(1).max(200),
 };
 
 export const approveCrmCommissionSchema = z.object({ ...who, note: z.string().trim().max(500).optional().default("") });
@@ -101,6 +110,13 @@ export interface CrmCommissionLine {
   rupeeShare?: number;
   plan?: number;
   planInr?: number;
+  /** A sale made with a mentor's meeting (2026-12-03): who held it, and what its fee took off this line (AED, major). */
+  mentorName?: string;
+  mentorCut?: number;
+  /** A mentor's own line: the CRM its sale is in, and what came off whom for the fee. */
+  crm?: string;
+  crmName?: string;
+  cuts?: { role: string; name: string; amount: number }[];
 }
 
 /**
@@ -190,5 +206,7 @@ export interface CrmCommissionCrm {
 export interface CrmCommissionMonth {
   month: string;
   crms: CrmCommissionCrm[];
+  /** The mentors' meeting fees, as a CRM of their own (MENTORS_CRM, 2026-12-03). */
+  mentors: CrmCommissionCrm;
   me: { canApprove: boolean; canPay: boolean };
 }

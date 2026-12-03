@@ -1,6 +1,6 @@
 import { Types } from "mongoose";
 import {
-  EXPENSE_DEFAULTS, computeExpenseTax, hasPermission, resolveCategoryName,
+  EXPENSE_DEFAULTS, MENTORS_CRM, computeExpenseTax, hasPermission, resolveCategoryName,
   type ApproveCrmCommissionInput, type CrmCommissionCrm, type CrmCommissionLine, type CrmCommissionMonth,
   type CrmCommissionPayoutView, type PayCrmCommissionInput, type RevokeCrmCommissionInput,
 } from "@delta/shared";
@@ -56,6 +56,11 @@ interface RootCrm {
   totalInr?: number; payableInrTotal?: number | null;
 }
 
+/** The mentors' meeting fees as Root gives them (2026-12-03); absent from an older Root. */
+interface RootMentor { email: string; name: string; amount: number; waiting: number; sales: number; lines: RootLine[] }
+interface RootMentors { error: string | null; people: RootMentor[]; total: number; waitingTotal: number }
+interface RootMonth { crms: RootCrm[]; mentors: RootMentors | null }
+
 /**
  * Paid in rupees, earned in rupees (the user, 2026-11-13: "INR payment only gets commission in INR"): the part of a
  * person's month earned on what clients paid in rupees is its own payout beside the main one — its key ends ":INR",
@@ -67,6 +72,11 @@ const minor = (major: number) => Math.round((Number(major) || 0) * 100);
 
 /** The month's counted commission of every sales CRM, from Root. */
 export async function fromRoot(month: string): Promise<RootCrm[]> {
+  return (await monthFromRoot(month)).crms;
+}
+
+/** The same with the mentors' meeting fees; null from a Root that doesn't give them yet. */
+async function monthFromRoot(month: string): Promise<RootMonth> {
   const base = env.ROOT_ERP_API_URL.replace(/\/+$/, "");
   if (!base || !env.ROOT_ERP_SECRET) throw new AppError("UNAVAILABLE", "The Root portal is not configured on this server (ROOT_ERP_API_URL, ROOT_ERP_SECRET).");
   const controller = new AbortController();
@@ -76,9 +86,9 @@ export async function fromRoot(month: string): Promise<RootCrm[]> {
       headers: { "x-portal-secret": env.ROOT_ERP_SECRET }, signal: controller.signal,
     });
     if (res.status === 404) throw new AppError("UNAVAILABLE", "The Root portal needs updating before it can give the CRMs' commission.");
-    const body = (await res.json().catch(() => ({}))) as { data?: { crms?: RootCrm[] }; message?: string };
+    const body = (await res.json().catch(() => ({}))) as { data?: { crms?: RootCrm[]; mentors?: RootMentors }; message?: string };
     if (!res.ok || !body.data?.crms) throw new AppError("UNAVAILABLE", `The Root portal could not give the CRMs' commission${body.message ? `: ${body.message}` : ` (${res.status})`}.`);
-    return body.data.crms;
+    return { crms: body.data.crms, mentors: body.data.mentors ?? null };
   } catch (err) {
     if (err instanceof AppError) throw err;
     throw new AppError("UNAVAILABLE", `The Root portal could not be reached: ${(err as Error).message}`);
@@ -125,7 +135,7 @@ async function userName(userId: string): Promise<string> {
 
 /** The month, per CRM and person, with where each stands. */
 export async function crmCommissionMonth(orgId: string, userId: string, permissions: string[], isSuperAdmin: boolean, month: string): Promise<CrmCommissionMonth> {
-  const [crms, payouts] = await Promise.all([fromRoot(month), CrmCommissionPayout.find({ month }).lean<any[]>()]);
+  const [{ crms, mentors }, payouts] = await Promise.all([monthFromRoot(month), CrmCommissionPayout.find({ month }).lean<any[]>()]);
   const byKey = new Map(payouts.map((p) => [String(p.key), p]));
   const orgIds = [...new Set(payouts.map((p) => String(p.organizationId)))];
   const expenseIds = payouts.map((p) => p.expenseId).filter(Boolean);
@@ -155,7 +165,7 @@ export async function crmCommissionMonth(orgId: string, userId: string, permissi
   // What each sale collected (the user, 2026-10-26: "show the collected amount also"): its invoice here — by its
   // student (the invoice's external id) when Root gives it, else by its number, the one this CRM sold when several
   // organizations have that number — paid so far, and its total.
-  const allLines = crms.flatMap((c) => (c.people ?? []).flatMap((p) => p.lines ?? []));
+  const allLines = [...crms, ...(mentors ? [mentors] : [])].flatMap((c) => (c.people ?? []).flatMap((p: { lines?: RootLine[] }) => p.lines ?? []));
   const numbers = [...new Set(allLines.map((l) => l.invoiceNumber).filter(Boolean))];
   const studentIds = [...new Set(allLines.map((l) => l.studentId ?? "").filter(Boolean))];
   const invoices = numbers.length || studentIds.length
@@ -269,9 +279,40 @@ export async function crmCommissionMonth(orgId: string, userId: string, permissi
       };
     }),
   }));
+  // The mentors' meeting fees (2026-12-03), as a CRM of their own: each sale's money from its own CRM's invoice.
+  const crmByCode = new Map(crms.map((c) => [c.code, c]));
+  const asAed = (code: string): RootCrm => ({ ...(crmByCode.get(code) ?? { code, name: code, error: null, people: [], total: 0, pending: { progress: 0, waiting: 0 } }), currency: "AED" });
+  const collectedOfMentor = (lines: RootLine[]) => {
+    const sum = { collectedMinor: 0, collectedOther: [], monthCollectedMinor: 0, monthCollectedOther: [], feesMinor: 0 } as ReturnType<typeof collectedOf>;
+    for (const code of new Set(lines.map((l) => l.crm ?? ""))) {
+      const t = collectedOf(asAed(code), lines.filter((l) => (l.crm ?? "") === code));
+      sum.collectedMinor += t.collectedMinor; sum.monthCollectedMinor += t.monthCollectedMinor; sum.feesMinor += t.feesMinor;
+      sum.collectedOther.push(...t.collectedOther); sum.monthCollectedOther.push(...t.monthCollectedOther);
+    }
+    return sum;
+  };
+  const mentorTotals = collectedOfMentor((mentors?.people ?? []).flatMap((p) => p.lines));
+  const mentorsOut: CrmCommissionCrm = {
+    code: MENTORS_CRM, name: "Mentors", currency: "AED", error: mentors ? null : "The Root portal needs updating before it can give the mentors' fees.",
+    totalMinor: minor(mentors?.total ?? 0), earnedTotalMinor: minor(mentors?.total ?? 0), waitingTotalMinor: minor(mentors?.waitingTotal ?? 0),
+    payError: mentors?.error ?? null, pending: { progress: 0, waiting: 0 },
+    collectedTotalMinor: mentorTotals.collectedMinor, collectedOther: mentorTotals.collectedOther,
+    monthCollectedTotalMinor: mentorTotals.monthCollectedMinor, monthCollectedOther: mentorTotals.monthCollectedOther, feesTotalMinor: mentorTotals.feesMinor,
+    people: (mentors?.people ?? []).map((p) => {
+      const payout = byKey.get(keyOf(MENTORS_CRM, month, p.email));
+      return {
+        userId: p.email, name: p.name, roles: ["mentor"], amountMinor: minor(p.amount), payableKnown: !mentors?.error,
+        earnedMinor: minor(p.amount), waitingMinor: minor(p.waiting), percent: null, level: null, sales: p.sales,
+        ...collectedOfMentor(p.lines), lines: p.lines.map((l) => withMoney(asAed(l.crm ?? ""), [l])[0]!),
+        state: payout ? payout.state : "earned", payout: payout ? view(payout) : null,
+        changed: !!payout && !mentors?.error && payout.amountMinor !== minor(p.amount),
+      };
+    }),
+  };
+
   // Approved or paid, yet no longer in the CRM's month (every sale reversed): still shown, so nothing paid goes missing.
   for (const p of payouts) {
-    const crm = out.find((c) => c.code === p.crm);
+    const crm = p.crm === MENTORS_CRM ? mentorsOut : out.find((c) => c.code === p.crm);
     if (!crm) continue;
     const rupees = p.part === "inr";
     const there = crm.people.find((x) => x.userId === p.userId);
@@ -289,12 +330,26 @@ export async function crmCommissionMonth(orgId: string, userId: string, permissi
   return {
     month,
     crms: out,
+    mentors: mentorsOut,
     me: { canApprove: isSuperAdmin || (await canApprove(orgId, userId)), canPay: isSuperAdmin || hasPermission(permissions, "commission:write") },
   };
 }
 
+/** A mentor's month as Root counts it now, every CRM together — refused while a CRM can't be read, so none is approved short. */
+async function mentorNow(input: { month: string; userId: string }) {
+  const { mentors } = await monthFromRoot(input.month);
+  if (!mentors) throw new AppError("UNAVAILABLE", "The Root portal needs updating before it can give the mentors' fees.");
+  if (mentors.error) throw new AppError("UNAVAILABLE", mentors.error);
+  const m = mentors.people.find((p) => p.email === input.userId);
+  if (!m) throw new AppError("NOT_FOUND", "Nothing is counted for this mentor in this month.");
+  if (!(m.amount > 0)) throw new AppError("CONFLICT", `Nothing is payable to ${m.name} yet — their clients are still paying.`);
+  const person: RootPerson = { userId: m.email, name: m.name, roles: ["mentor"], amount: m.amount, sales: m.sales, lines: m.lines, percent: null, level: null };
+  return { crm: { code: MENTORS_CRM, name: "Mentors", currency: "AED" }, person, payable: m.amount, payableInr: 0 };
+}
+
 /** The person's month as the CRM counts it now — what is approved. */
 async function personNow(input: { crm: string; month: string; userId: string }) {
+  if (input.crm === MENTORS_CRM) return mentorNow(input);
   const crm = (await fromRoot(input.month)).find((c) => c.code === input.crm);
   if (!crm) throw new AppError("NOT_FOUND", "That CRM is not in the Root portal.");
   if (crm.error) throw new AppError("UNAVAILABLE", `${crm.name} can't be read right now: ${crm.error}`);
@@ -367,6 +422,7 @@ export async function uploadReceipt(orgId: string, file: ParsedFile) {
  * receipt attached. Claimed first, so two people paying at once make one expense.
  */
 export async function payCrmCommission(orgId: string, userId: string, input: PayCrmCommissionInput) {
+  const mentor = input.crm === MENTORS_CRM;
   // The rupee part (2026-11-13) is its own payout, in INR — out of an account in INR, never the method's AED one.
   const rupees = input.part === "inr";
   const key = keyOf(input.crm, input.month, input.userId, rupees ? "inr" : "main");
@@ -384,7 +440,7 @@ export async function payCrmCommission(orgId: string, userId: string, input: Pay
   if (!input.receipt.key.startsWith(`expenses/${orgId}/uploads/`) || input.receipt.key.includes("..")) {
     throw new AppError("VALIDATION_ERROR", "Upload the receipt here first");
   }
-  const cat = await resolveExpenseCategory(orgId, input.category, input.subcategory, { fallbackSub: EXPENSE_DEFAULTS.crmCommission.subcategory });
+  const cat = await resolveExpenseCategory(orgId, input.category, input.subcategory, { fallbackSub: (mentor ? EXPENSE_DEFAULTS.csCommission : EXPENSE_DEFAULTS.crmCommission).subcategory });
   if (input.departmentId && !(await Department.exists({ _id: input.departmentId, organizationId: orgId }))) {
     throw new AppError("VALIDATION_ERROR", "That department is not in this organization.");
   }
@@ -404,7 +460,7 @@ export async function payCrmCommission(orgId: string, userId: string, input: Pay
     const receipt = { name: input.receipt.name, key: input.receipt.key, url: publicUrlFor(input.receipt.key), size: input.receipt.size, mimeType: input.receipt.mimeType };
     const { netMinor, taxMinor, totalMinor } = computeExpenseTax(claimed.amountMinor, 0, false);
     const now = new Date();
-    const roles = (claimed.roles ?? []).map((r) => (r === "tl" ? "team leader" : r === "sm" ? "sales manager" : "salesperson")).join(", ");
+    const roles = (claimed.roles ?? []).map((r) => (r === "mentor" ? "mentor" : r === "tl" ? "team leader" : r === "sm" ? "sales manager" : "salesperson")).join(", ");
     const expense = await Expense.create({
       organizationId: new Types.ObjectId(orgId),
       expenseNumber: await nextNumber(orgId, "expense", "EXP-"),
@@ -412,7 +468,7 @@ export async function payCrmCommission(orgId: string, userId: string, input: Pay
       categoryName: resolveCategoryName(cat.category, cat.categoryName, ""),
       subcategory: cat.subcategory,
       subcategoryName: cat.subcategoryName,
-      description: `Sales commission — ${claimed.personName} (${claimed.crmName}, ${claimed.month})${rupees ? " — the part earned in rupees" : ""}`,
+      description: `${mentor ? "Mentor meeting commission" : "Sales commission"} — ${claimed.personName} (${mentor ? claimed.month : `${claimed.crmName}, ${claimed.month}`})${rupees ? " — the part earned in rupees" : ""}`,
       ...(account ? { bankAccountId: new Types.ObjectId(account.id), paymentAccount: account.name } : {}),
       expenseDate: new Date(`${input.paidOn}T00:00:00.000Z`),
       amountMinor: netMinor, taxPct: 0, taxInclusive: false, taxMinor, totalMinor,

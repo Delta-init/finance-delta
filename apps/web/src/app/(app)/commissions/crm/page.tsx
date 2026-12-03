@@ -3,7 +3,7 @@
 import { Fragment, useRef, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, ArrowLeft, Check, ChevronDown, ChevronRight, FileText, Loader2, Search, Upload, Users, Wallet, X } from "lucide-react";
-import { EXPENSE_DEFAULTS, type CrmCommissionCrm, type CrmCommissionLine, type CrmCommissionPerson, type UploadedExpenseFile } from "@delta/shared";
+import { EXPENSE_DEFAULTS, MENTORS_CRM, type CrmCommissionCrm, type CrmCommissionLine, type CrmCommissionPerson, type UploadedExpenseFile } from "@delta/shared";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -36,13 +36,15 @@ import { useBankAccounts } from "@/features/banking/api";
  */
 
 const NO_DEPARTMENT = "__none__";
-const ROLE = { sales: "Salesperson", tl: "Team leader", sm: "Sales manager" } as Record<string, string>;
+const ROLE = { sales: "Salesperson", tl: "Team leader", sm: "Sales manager", mentor: "Mentor" } as Record<string, string>;
 const thisMonth = () => new Date(Date.now() + 4 * 3_600_000).toISOString().slice(0, 7);
 const money = (minor: number, currency: string) => `${currency} ${(minor / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 /** Collected in a currency there was no rate for (2026-10-31) — said apart, never added in: " + INR 57,375". */
 const plusOther = (list: { currency: string; amountMinor: number }[] | undefined) => (list ?? []).map((o) => ` + ${money(o.amountMinor, o.currency)}`).join("");
 const monthLabel = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
 
+/** "Draw 6 · Sales CRM 1": a mentor's sales by CRM (2026-12-03). */
+const byCrm = (lines: CrmCommissionLine[]) => [...lines.reduce((m, l) => m.set(l.crmName ?? "", (m.get(l.crmName ?? "") ?? 0) + 1), new Map<string, number>())].map(([n, c]) => `${n} ${c}`).join(" · ");
 /**
  * `part: "inr"` (the user, 2026-11-13: "INR payment only gets commission in INR"): the part of the person's month
  * earned on what clients paid in rupees — approved with the rest, paid on its own from an account in INR.
@@ -114,6 +116,11 @@ export default function CrmCommissionPage() {
             <CrmTable key={c.code} crm={c} month={month} canApprove={data.me.canApprove} canPay={data.me.canPay}
               onApprove={(person) => setApproving({ crm: c, person })} onPay={(person, part) => setPaying({ crm: c, person, part })} />
           ))}
+          {/* The mentors' meeting fees (2026-12-03): every CRM's together, approved and paid like the rest. */}
+          {data.mentors && (
+            <CrmTable crm={data.mentors} month={month} canApprove={data.me.canApprove} canPay={data.me.canPay}
+              onApprove={(person) => setApproving({ crm: data.mentors, person })} onPay={(person) => setPaying({ crm: data.mentors, person })} />
+          )}
         </>
       )}
 
@@ -130,6 +137,7 @@ function CrmTable({ crm, month, canApprove, canPay, onApprove, onPay }: {
   const [open, setOpen] = useState<string | null>(null);
   const [invoiceOpen, setInvoiceOpen] = useState<string | null>(null);
   const revoke = useRevokeCrmCommission();
+  const mentors = crm.code === MENTORS_CRM;
   // Both parts, unless one is named: the rupee part alone when the main one is paid or on a payroll run.
   const takeBack = async (p: CrmCommissionPerson, part?: "inr") => {
     try {
@@ -143,7 +151,7 @@ function CrmTable({ crm, month, canApprove, canPay, onApprove, onPay }: {
   return (
     <Card className="overflow-hidden" data-testid={`crm-commission-${crm.code}`}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-        <h2 className="font-semibold">{crm.name}</h2>
+        <h2 className="font-semibold">{mentors ? "Mentors: meeting commission" : crm.name}</h2>
         <p className="text-xs text-foreground-muted">
           {crm.payError ? "" : `${money(crm.totalMinor, crm.currency)} payable · `}{money(crm.earnedTotalMinor, crm.currency)} earned{(crm.waitingTotalMinor ?? 0) > 0 ? ` (+${money(crm.waitingTotalMinor, crm.currency)} waiting for full payment)` : ""} · {money(crm.monthCollectedTotalMinor ?? 0, crm.currency)}{plusOther(crm.monthCollectedOther)} collected this month (of {money(crm.feesTotalMinor ?? 0, crm.currency)} fees)
           {/* Counted at finance's approval since 2026-10-26: "progress" is waiting for it; "waiting" is on hold in the CRM (its team). */}
@@ -153,22 +161,22 @@ function CrmTable({ crm, month, canApprove, canPay, onApprove, onPay }: {
       </div>
       {!crm.error && crm.payError && (
         <p className="flex items-center gap-2 border-b border-border bg-warning/5 px-4 py-2 text-xs text-warning">
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> My Pay's figures aren't available: {crm.payError} Nothing can be approved until they are.
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> {mentors ? `${crm.payError}. Nothing can be approved until it can.` : `My Pay's figures aren't available: ${crm.payError} Nothing can be approved until they are.`}
         </p>
       )}
       {crm.error ? (
         <p className="flex items-center gap-2 px-4 py-6 text-sm text-warning"><AlertTriangle className="h-4 w-4" /> {crm.error}</p>
       ) : !crm.people.length ? (
-        <p className="px-4 py-6 text-center text-sm text-foreground-muted">No commission counted in {monthLabel(month)}.</p>
+        <p className="px-4 py-6 text-center text-sm text-foreground-muted">{mentors ? "No mentor meeting commission" : "No commission"} counted in {monthLabel(month)}.</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-surface-muted/60 text-left text-xs text-foreground-muted">
               <tr>
-                <th className="px-4 py-2 font-medium">Person</th>
+                <th className="px-4 py-2 font-medium">{mentors ? "Mentor" : "Person"}</th>
                 <th className="px-4 py-2 text-right font-medium">Sales</th>
                 <th className="px-4 py-2 text-right font-medium" title="What their sales' invoices collected this month — each sale once — and the fees">Collected this month</th>
-                <th className="px-4 py-2 text-right font-medium" title="My Pay's commission payable: earned × the slab level's %">Payable</th>
+                <th className="px-4 py-2 text-right font-medium" title={mentors ? "The meeting fees of their sales, in AED, once the client has paid in full" : "My Pay's commission payable: earned × the slab level's %"}>Payable</th>
                 <th className="px-4 py-2 font-medium">Status</th>
                 <th className="px-4 py-2 text-right font-medium" />
               </tr>
@@ -184,7 +192,7 @@ function CrmTable({ crm, month, canApprove, canPay, onApprove, onPay }: {
                           {isOpen ? <ChevronDown className="mt-0.5 h-4 w-4 shrink-0" /> : <ChevronRight className="mt-0.5 h-4 w-4 shrink-0" />}
                           <span>
                             <span className="font-medium">{p.name}</span>
-                            <span className="block text-xs text-foreground-muted">{p.roles.map((r) => ROLE[r] ?? r).join(" · ") || "—"}</span>
+                            <span className="block text-xs text-foreground-muted">{(mentors && byCrm(p.lines)) || p.roles.map((r) => ROLE[r] ?? r).join(" · ") || "—"}</span>
                           </span>
                         </button>
                       </td>
@@ -196,9 +204,11 @@ function CrmTable({ crm, month, canApprove, canPay, onApprove, onPay }: {
                       </td>
                       <td className="px-4 py-2.5 text-right font-numeric font-semibold">
                         {p.payout ? money(p.payout.amountMinor, crm.currency) : p.payableKnown ? money(p.amountMinor, crm.currency) : "—"}
-                        <span className="block text-xs font-normal text-foreground-muted">
-                          {p.percent !== null ? `${p.percent}% of ` : ""}{money(p.earnedMinor, crm.currency)} earned{p.level ? ` · ${p.level}` : ""}
-                        </span>
+                        {!mentors && (
+                          <span className="block text-xs font-normal text-foreground-muted">
+                            {p.percent !== null ? `${p.percent}% of ` : ""}{money(p.earnedMinor, crm.currency)} earned{p.level ? ` · ${p.level}` : ""}
+                          </span>
+                        )}
                         {(p.waitingMinor ?? 0) > 0 && (
                           <span className="block text-xs font-normal text-warning" title="Earned whole once the client pays in full, in that month">
                             +{money(p.waitingMinor, crm.currency)} waiting for full payment
@@ -221,7 +231,7 @@ function CrmTable({ crm, month, canApprove, canPay, onApprove, onPay }: {
                         )}
                       </td>
                       <td className="px-4 py-2.5">
-                        <StatusCell payout={p.payout} />
+                        <StatusCell payout={p.payout} payHere={mentors} />
                         {p.inr && (
                           <div className="mt-1.5 border-t border-border/60 pt-1.5">
                             <p className="text-[10px] font-medium uppercase tracking-wide text-foreground-muted">Rupee part</p>
@@ -262,7 +272,7 @@ function CrmTable({ crm, month, canApprove, canPay, onApprove, onPay }: {
                           <span className="text-xs text-foreground-muted">{p.earnedMinor === 0 && (p.waitingMinor ?? 0) > 0 ? "Nothing yet — waiting for full payment" : "Nothing payable at this level"}</span>
                         )}
                         {!canApprove && ((p.state === "earned" && p.amountMinor > 0) || (p.inr?.state === "earned" && p.inr.amountMinor > 0)) && <span className="text-xs text-foreground-muted">Waiting for a manager</span>}
-                        {p.state === "approved" && !p.payout?.payrollRunNumber && !canPay && !canApprove && <span className="text-xs text-foreground-muted">Waiting for payroll</span>}
+                        {p.state === "approved" && !p.payout?.payrollRunNumber && !canPay && !canApprove && <span className="text-xs text-foreground-muted">{mentors ? "Waiting to be paid" : "Waiting for payroll"}</span>}
                       </td>
                     </tr>
                     {isOpen && (
@@ -289,13 +299,13 @@ function CrmTable({ crm, month, canApprove, canPay, onApprove, onPay }: {
 }
 
 /** Where a payout stands — a person's main part, or their rupee part (2026-11-13). */
-function StatusCell({ payout }: { payout: CrmCommissionPerson["payout"] }) {
+function StatusCell({ payout, payHere }: { payout: CrmCommissionPerson["payout"]; payHere?: boolean }) {
   if (!payout) return <Badge tone="neutral">Earned</Badge>;
   const o = payout;
   if (o.state === "approved") {
     return (
       <div className="space-y-0.5">
-        <Badge tone="warning">{o.payrollRunNumber ? `In payroll ${o.payrollRunNumber}` : "Approved — pulled into payroll"}</Badge>
+        <Badge tone="warning">{o.payrollRunNumber ? `In payroll ${o.payrollRunNumber}` : payHere ? "Approved — to be paid" : "Approved — pulled into payroll"}</Badge>
         <p className="text-xs text-foreground-muted">by {o.approvedByName}, {o.approvedAt.slice(0, 10)}{o.approvalNote ? ` — ${o.approvalNote}` : ""}</p>
       </div>
     );
@@ -338,7 +348,8 @@ function ApproveDialog({ pick, month, onClose }: { pick: Pick | null; month: str
         <DialogHeader>
           <DialogTitle>Approve commission</DialogTitle>
           <DialogDescription>
-            {pick ? `${pick.person.name} · ${pick.crm.name} · ${monthLabel(month)} — ${money(pick.person.amountMinor, pick.crm.currency)} payable (${pick.person.percent ?? 0}% of ${money(pick.person.earnedMinor, pick.crm.currency)} earned on ${pick.person.sales} sale${pick.person.sales === 1 ? "" : "s"}${pick.person.level ? `, ${pick.person.level}` : ""}). The amount is frozen as approved; accounts then pay it, and the CRM's My Pay shows it.` : ""}
+            {pick?.crm.code === MENTORS_CRM ? `${pick.person.name} · ${monthLabel(month)} — ${money(pick.person.amountMinor, "AED")} for meetings on ${pick.person.sales} sale${pick.person.sales === 1 ? "" : "s"} (${byCrm(pick.person.lines)}). The amount is frozen as approved; accounts then pay it from this page.`
+              : pick ? `${pick.person.name} · ${pick.crm.name} · ${monthLabel(month)} — ${money(pick.person.amountMinor, pick.crm.currency)} payable (${pick.person.percent ?? 0}% of ${money(pick.person.earnedMinor, pick.crm.currency)} earned on ${pick.person.sales} sale${pick.person.sales === 1 ? "" : "s"}${pick.person.level ? `, ${pick.person.level}` : ""}). The amount is frozen as approved; accounts then pay it, and the CRM's My Pay shows it.` : ""}
             {/* The rupee part is approved with it, and paid on its own in INR (2026-11-13). */}
             {pick?.person.inr && pick.person.inr.amountMinor > 0 && pick.person.inr.state === "earned"
               ? ` Also ${inr(pick.person.inr.amountMinor)} for the part clients paid in rupees (${pick.person.percent ?? 0}% of ${inr(pick.person.inr.earnedMinor)}) — approved with it, paid separately from an INR account.` : ""}
@@ -375,7 +386,7 @@ function PayDialog({ pick, month, onClose }: { pick: Pick | null; month: string;
   const categoryList = categories.data ?? [];
   // Sales Commission › Sales Commission, or › Team Leader Commission for someone paid only as a team leader.
   const tlOnly = !!pick && pick.person.roles.length > 0 && pick.person.roles.every((r) => r === "tl");
-  const cat = useCategoryChoice(categoryList, tlOnly ? EXPENSE_DEFAULTS.crmCommissionTeamLeader : EXPENSE_DEFAULTS.crmCommission);
+  const cat = useCategoryChoice(categoryList, pick?.crm.code === MENTORS_CRM ? EXPENSE_DEFAULTS.csCommission : tlOnly ? EXPENSE_DEFAULTS.crmCommissionTeamLeader : EXPENSE_DEFAULTS.crmCommission);
   const reset = () => { setPayout(emptyPayout()); cat.reset(); setDepartment(NO_DEPARTMENT); setReceipt(null); setAccount(""); };
   const close = () => { reset(); onClose(); };
 
@@ -522,7 +533,7 @@ function SalesBreakdown({ p, crm, onInvoice }: { p: CrmCommissionPerson; crm: Cr
     (role === ALL || l.role === role)
     && (status === ALL || statusOf(l) === status)
     && (raiser === ALL || (l.raisedByName || "") === raiser)
-    && (!needle || [l.student, l.course, l.invoiceNumber, l.raisedByName, l.salesName, l.tlName].some((v) => (v ?? "").toLowerCase().includes(needle))));
+    && (!needle || [l.student, l.course, l.invoiceNumber, l.raisedByName, l.salesName, l.tlName, l.mentorName, l.crmName].some((v) => (v ?? "").toLowerCase().includes(needle))));
   const filtered = shown.length !== p.lines.length;
   const allSales = new Set(p.lines.map((l) => l.saleId)).size;
   const pick = (value: string, set: (v: string) => void, label: string, options: Array<[string, string]>) => (
@@ -586,13 +597,16 @@ function SalesBreakdown({ p, crm, onInvoice }: { p: CrmCommissionPerson; crm: Cr
                   {l.invoiceCurrency && l.collectedMinor == null && <span className="block text-[10px] text-foreground-muted">no rate to {crm.currency}</span>}
                 </td>
                 <td className="py-1">
-                  {ROLE[l.role] ?? l.role}
+                  {ROLE[l.role] ?? l.role}{l.crmName ? ` · ${l.crmName}` : ""}
                   {/* Who sold it and their team leader (2026-10-31) */}
                   {(l.salesName || l.tlName) && (
                     <span className="block text-[10px] text-foreground-muted">
                       {[l.salesName && `Sales: ${l.salesName}`, l.tlName && `TL: ${l.tlName}`].filter(Boolean).join(" · ")}
                     </span>
                   )}
+                  {/* The mentor whose meeting it was made with (2026-12-03) */}
+                  {l.mentorName && <span className="block text-[10px] text-primary">Mentor: {l.mentorName}</span>}
+                  {!!l.cuts?.length && <span className="block text-[10px] text-foreground-muted">{l.cuts.map((c) => `${c.name} −${c.amount}`).join(" · ")}</span>}
                 </td>
                 <td className="py-1 text-right font-numeric">
                   {money(Math.round(l.amount * 100), crm.currency)}
@@ -601,6 +615,11 @@ function SalesBreakdown({ p, crm, onInvoice }: { p: CrmCommissionPerson; crm: Cr
                     <span className="block text-warning" title={`${Math.round((l.rupeeShare ?? 0) * 1000) / 10}% of the fee was paid in rupees — that share of ${inr(Math.round((l.planInr ?? 0) * 100))}; the rest of ${money(Math.round((l.plan ?? 0) * 100), crm.currency)} in ${crm.currency}`}>
                       + {inr(Math.round((l.amountInr ?? 0) * 100))}
                       <span className="block text-[10px] text-foreground-muted">{Math.round((l.rupeeShare ?? 0) * 1000) / 10}% paid in rupees</span>
+                    </span>
+                  )}
+                  {(l.mentorCut ?? 0) > 0 && (
+                    <span className="block text-[10px] text-foreground-muted" title="The line before the mentor's meeting fee, and what the fee took off it">
+                      {money(Math.round(((l.plan ?? l.amount + (l.waiting ?? 0)) + l.mentorCut!) * 100), crm.currency)} − {l.mentorCut} mentor fee
                     </span>
                   )}
                   {(l.waiting ?? 0) > 0 && <span className="block text-[10px] text-warning">{money(Math.round((l.waiting ?? 0) * 100), crm.currency)} waiting — client still paying</span>}

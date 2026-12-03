@@ -2,14 +2,14 @@ import { Types } from "mongoose";
 import {
   CS_AED_PER_USD, CS_INR_PER_USD, EXPENSE_DEFAULTS, computeExpenseTax, csAdjustmentNetMinor, hasPermission, resolveCategoryName,
   type AddCsCommissionAdjustmentInput, type CsCommissionAdjustment, type RemoveCsCommissionAdjustmentInput, type ResumeCsCommissionInput, type StopCsCommissionInput,
-  type ApproveCsCommissionInput, type CsCommissionKind, type CsCommissionPayoutView, type CsCommissionPerson, type CsCommissionPeriod,
+  type ApproveCsCommissionInput, type CsCommissionKind, type CsCommissionMeeting, type CsCommissionPayoutView, type CsCommissionPerson, type CsCommissionPeriod,
   type CsCommissionState, type PayCsCommissionInput, type RecordCsCommissionPaymentInput, type RevokeCsCommissionInput,
   type CsCommissionPool, type CsCommissionPoolShare, type SplitCsCommissionPoolInput,
 } from "@delta/shared";
 import { AppError } from "../../lib/http";
 import {
   CsCommissionRefusedError, addPortalCsAdjustment, approvePortalCsCommission, portalCsCommission, removePortalCsAdjustment, resumePortalCsCommission,
-  splitPortalCsPool, stopPortalCsCommission, unapprovePortalCsCommission, type PortalCsAdjustment, type PortalCsCommissionPerson,
+  splitPortalCsPool, stopPortalCsCommission, unapprovePortalCsCommission, type PortalCsAdjustment, type PortalCsCommissionPerson, type PortalCsMeeting,
 } from "../../lib/commission-client";
 import { User } from "../user/user.model";
 import { Organization } from "../organization/organization.model";
@@ -66,6 +66,13 @@ async function fromPortal<T>(ask: () => Promise<T>): Promise<T> {
 const adjustmentsOf = (list: PortalCsAdjustment[] | undefined): CsCommissionAdjustment[] =>
   (list ?? []).map((a) => ({ id: a.id, type: a.type === "deduction" ? "deduction" : "addition", amountMinor: Number(a.amount_minor) || 0, currency: String(a.currency || ""), reason: a.reason ?? "", by: a.by ?? "", at: a.at ?? "" }));
 const moneyOf = (minor: number, currency: string) => `${currency} ${(minor / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** The meeting behind a line, in its person's currency (2026-12-03). */
+const meetingView = (m: PortalCsMeeting | null | undefined, currency: string): CsCommissionMeeting | null => (m ? {
+  name: m.name ?? "", none: m.none === true, chief: m.chief === true, stopped: m.stopped === true,
+  percentage: Number(m.percentage) || 0, baseMinor: minorOf(m.base_usd, currency), amountMinor: minorOf(m.amount_usd, currency), amountUsd: Number(m.amount_usd) || 0,
+  chiefPercentage: Number(m.chief_percentage) || 0, chiefMinor: minorOf(m.chief_usd, currency), chiefUsd: Number(m.chief_usd) || 0,
+} : null);
 
 const stateOf = (p: PortalCsCommissionPerson, payout: any): CsCommissionState => {
   if (payout) return payout.state;
@@ -155,6 +162,7 @@ export async function csCommissionPeriod(orgId: string, userId: string, permissi
         amountUsd: c.amount_usd, amountMinor: minorOf(c.amount_usd, currency), heldBy: c.held_by,
         baseUsd: c.base_usd, baseMinor: minorOf(c.base_usd, currency), txnId: c.txn_id, initiator: c.initiator, fundingId: c.funding_id ?? "",
         invoice: invoiceOf({ fundingId: c.funding_id ?? "", student: c.student, baseUsd: c.base_usd }),
+        meeting: meetingView(c.meeting, currency),
       })),
     }));
     // Additions and deductions (2026-11-13), in their own currency: what approving the period now would pay.
@@ -171,6 +179,7 @@ export async function csCommissionPeriod(orgId: string, userId: string, permissi
         baseUsd: c.base_usd, amountUsd: c.amount_usd, baseMinor: minorOf(c.base_usd, currency), amountMinor: minorOf(c.amount_usd, currency),
         status: c.status, txnId: c.txn_id, initiator: c.initiator, fundingId: c.funding_id ?? "",
         invoice: c.from_pool ? null : invoiceOf({ fundingId: c.funding_id ?? "", student: c.student, baseUsd: c.base_usd }),
+        meeting: meetingView(c.meeting, currency),
         ...(c.from_pool ? { fromPool: true } : {}),
       })),
       approval: {

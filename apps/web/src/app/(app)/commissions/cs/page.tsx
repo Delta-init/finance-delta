@@ -23,6 +23,8 @@ import { useFileDrop } from "@/components/ui/file-drop";
 import { uploadCsCommissionReceipt, useApproveCsCommission, useCsCommission, useCsCommissionInvoice, usePayCsCommission, useRecordCsCommissionPayment, useRevokeCsCommission, useSplitCsCommissionPool, useAddCsCommissionAdjustment, useRemoveCsCommissionAdjustment, useResumeCsCommission, useStopCsCommission } from "@/features/cs-commission/api";
 import { InvoiceDetail } from "@/features/invoices/InvoiceDetail";
 import { useOrganization } from "@/features/organization/api";
+import { ExportCommissionButton } from "@/features/commission-export/ExportCommissionButton";
+import { csCommissionSheets } from "@/features/commission-export/sheets";
 
 /*
  * The CS Portal's commission (the user, 2026-11-03: "CS commission in finance, beside the CRM commission, in AED").
@@ -86,7 +88,7 @@ export default function CsCommissionPage() {
         title="CS commission"
         description="Each CS's commission from the CS Portal — bonus commission by month, deposit commission by quarter — in AED (INR for a Bangalore team). Once the broker admin and academic head approve it there, a manager approves it here; accounts then pay it with the receipt, or payroll pays it."
         action={
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 sm:max-w-[320px] sm:justify-end xl:max-w-none">
             <div className="flex rounded-md border border-border p-0.5">
               {(["bonus", "deposit"] as const).map((k) => (
                 <button key={k} type="button" onClick={() => setKind(k)}
@@ -109,6 +111,7 @@ export default function CsCommissionPage() {
                 </Select>
               </div>
             )}
+            <ExportCommissionButton filename={`cs-commission-${kind}-${period}`} sheets={data && !error && data.kind === kind && data.period === period ? () => csCommissionSheets(data) : null} />
           </div>
         }
       />

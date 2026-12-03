@@ -209,6 +209,16 @@ await mongoose.connection.db!.collection("tetradeposits").deleteOne({ externalId
 c2.funding_id = "F-c2";
 v = await period();
 check("…a request the CS Portal names that isn't here: none — not matched another way", mc("c2").invoice === null, j(mc("c2").invoice));
+c2.meeting = { name: "Mentor Vin", none: false, chief: false, stopped: false, percentage: 2, base_usd: 400, amount_usd: 8, chief_percentage: 0, chief_usd: 0 };
+const bin0 = portal.people.find((p: any) => p.recipient_id === BINDU).credits[0];
+bin0.meeting = { name: "Chief Bala", none: false, chief: true, stopped: false, percentage: 0, base_usd: 0, amount_usd: 0, chief_percentage: 4, chief_usd: 16 };
+v = await period();
+check("who held the meeting behind a line: 2% of AED 1,468.00 = AED 29.36 (USD 8) — in the CS's currency", mc("c2").meeting?.name === "Mentor Vin" && mc("c2").meeting?.baseMinor === 146800
+  && mc("c2").meeting?.amountMinor === 2936 && mc("c2").meeting?.amountUsd === 8, j(mc("c2").meeting));
+check("…a Bangalore line's in INR: a Chief's, no meeting commission, their 4% INR 1,600", row(v, BINDU).credits[0]!.meeting?.chief === true && row(v, BINDU).credits[0]!.meeting?.amountMinor === 0
+  && row(v, BINDU).credits[0]!.meeting?.chiefMinor === 160000, j(row(v, BINDU).credits[0]!.meeting));
+check("…an older CS Portal that doesn't send it: none", mc("c1").meeting === null);
+delete c2.meeting; delete bin0.meeting;
 check("…none where there is none", row(v, KIRAN).credits[0]!.invoice === null);
 const pop = await svc.csCommissionInvoice(String(invA._id));
 check("the pop-up: the whole invoice, from its organization", pop.invoice.invoiceNumber === "IN-CS-1" && pop.orgId === ORG && pop.orgName === "Delta HQ E2E", j({ n: pop.invoice.invoiceNumber, o: pop.orgName }));

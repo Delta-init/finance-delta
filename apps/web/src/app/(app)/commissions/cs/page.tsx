@@ -3,13 +3,14 @@
 import { Fragment, useRef, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, ArrowLeft, Check, ChevronDown, ChevronRight, FileText, Headset, Loader2, PauseCircle, PlayCircle, PlusCircle, Search, Split, Upload, Users, Wallet, X } from "lucide-react";
-import { EXPENSE_DEFAULTS, type CsCommissionKind, type CsCommissionPerson, type CsCommissionPool, type CsCommissionPoolShare, type CsCommissionStage, type UploadedExpenseFile } from "@delta/shared";
+import { EXPENSE_DEFAULTS, type CsCommissionKind, type CsCommissionMeeting, type CsCommissionPerson, type CsCommissionPool, type CsCommissionPoolShare, type CsCommissionStage, type UploadedExpenseFile } from "@delta/shared";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Tooltip } from "@/components/ui/tooltip";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ApiError } from "@/lib/api";
@@ -409,6 +410,26 @@ function CsTable({ people, kind, period, ended, canApprove, canPay, onApprove, o
   );
 }
 
+/** Who held the meeting behind a line; on hover, their % and what it paid them (2026-12-03) — to show only. */
+function MeetingCell({ m, currency }: { m: CsCommissionMeeting | null | undefined; currency: string }) {
+  if (!m) return <span className="text-foreground-muted">—</span>;
+  if (m.none || !m.name) return <span className="text-foreground-muted">No meeting</span>;
+  const label = [
+    `Meeting done by ${m.name}${m.chief ? " (Chief)" : ""}`,
+    m.stopped ? "Stopped, not paid"
+      : m.amountMinor > 0 ? `${m.percentage}% of ${money(m.baseMinor, currency)} = ${money(m.amountMinor, currency)} (${usd(m.amountUsd)})`
+      : "No meeting commission",
+    ...(m.chiefMinor > 0 ? [`Chief's ${m.chiefPercentage}%: ${money(m.chiefMinor, currency)} (${usd(m.chiefUsd)})`] : []),
+  ].join("\n");
+  return (
+    <Tooltip label={label} className="whitespace-pre-line">
+      <button type="button" className="cursor-help text-left underline decoration-dotted underline-offset-2">
+        {m.name}{m.chief ? <span className="text-foreground-muted"> (Chief)</span> : null}
+      </button>
+    </Tooltip>
+  );
+}
+
 /**
  * A CS's credits for the period (the user, 2026-11-07: "show it in AED, and click the invoice to see it, like the CRM
  * commission breakdown"): in the CS's currency at the CS Portal's rate, the USD beside it; the course invoice behind a
@@ -417,7 +438,7 @@ function CsTable({ people, kind, period, ended, canApprove, canPay, onApprove, o
 function CreditsBreakdown({ p, onInvoice }: { p: CsCommissionPerson; onInvoice: (id: string) => void }) {
   const [q, setQ] = useState("");
   const needle = q.trim().toLowerCase();
-  const shown = p.credits.filter((c) => !needle || [c.student, c.txnId, c.invoice?.number, c.initiator, METHOD[c.method] ?? c.method]
+  const shown = p.credits.filter((c) => !needle || [c.student, c.txnId, c.invoice?.number, c.initiator, c.meeting?.name, METHOD[c.method] ?? c.method]
     .some((v) => (v ?? "").toLowerCase().includes(needle)));
   const total = shown.reduce((t, c) => t + (c.amountMinor ?? 0), 0);
   const cur = p.currency;
@@ -427,13 +448,13 @@ function CreditsBreakdown({ p, onInvoice }: { p: CsCommissionPerson; onInvoice: 
     <div className="space-y-2">
       <div className="relative w-64 max-w-full">
         <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-foreground-muted" />
-        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search student, invoice, transaction…" className="h-8 pl-7 text-xs" />
+        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search student, invoice, mentor…" className="h-8 pl-7 text-xs" />
       </div>
       <table className="w-full text-xs">
         <thead className="text-left text-foreground-muted">
           <tr>
             <th className="py-1 pr-3 font-medium">Date</th><th className="py-1 pr-3 font-medium">Student</th><th className="py-1 pr-3 font-medium">Invoice</th>
-            <th className="py-1 pr-3 font-medium">For</th><th className="py-1 pr-3 font-medium">Level</th><th className="py-1 pr-3 text-right font-medium">On</th>
+            <th className="py-1 pr-3 font-medium">For</th><th className="py-1 pr-3 font-medium">Meeting done by</th><th className="py-1 pr-3 font-medium">Level</th><th className="py-1 pr-3 text-right font-medium">On</th>
             <th className="py-1 pr-3 text-right font-medium">%</th><th className="py-1 text-right font-medium">Commission</th>
           </tr>
         </thead>
@@ -448,6 +469,7 @@ function CreditsBreakdown({ p, onInvoice }: { p: CsCommissionPerson; onInvoice: 
                   : <span className="text-foreground-muted">—</span>}
               </td>
               <td className="py-1 pr-3">{METHOD[c.method] ?? c.method}{c.initiator ? <span className="text-foreground-muted"> · by {c.initiator}</span> : null}</td>
+              <td className="py-1 pr-3"><MeetingCell m={c.fromPool ? null : c.meeting} currency={cur} /></td>
               {/* Their share of a split Senior/Junior pool (2026-11-07): no bonus or deposit of its own behind it. */}
               <td className="py-1 pr-3">{c.fromPool ? <Badge tone="primary">Pool share</Badge> : <>{c.level}{c.position ? ` · ${c.position}` : ""}</>}</td>
               <td className="py-1 pr-3 text-right font-numeric">
@@ -459,12 +481,12 @@ function CreditsBreakdown({ p, onInvoice }: { p: CsCommissionPerson; onInvoice: 
               </td>
             </tr>
           ))}
-          {!shown.length && <tr><td colSpan={8} className="py-3 text-center text-foreground-muted">Nothing matches.</td></tr>}
+          {!shown.length && <tr><td colSpan={9} className="py-3 text-center text-foreground-muted">Nothing matches.</td></tr>}
         </tbody>
         {needle && shown.length > 0 && (
           <tfoot>
             <tr className="border-t border-border font-medium">
-              <td colSpan={7} className="py-1 pr-3">{shown.length} of {p.credits.length} credits</td>
+              <td colSpan={8} className="py-1 pr-3">{shown.length} of {p.credits.length} credits</td>
               <td className="py-1 text-right font-numeric">{money(total, cur)}</td>
             </tr>
           </tfoot>
@@ -501,7 +523,7 @@ function PoolBreakdown({ g, currency, who, onInvoice }: { g: CsCommissionPoolSha
         <thead className="text-left text-foreground-muted">
           <tr>
             <th className="py-1 pr-3 font-medium">Date</th><th className="py-1 pr-3 font-medium">Student</th><th className="py-1 pr-3 font-medium">Invoice</th>
-            <th className="py-1 pr-3 font-medium">For</th><th className="py-1 pr-3 text-right font-medium">On</th>
+            <th className="py-1 pr-3 font-medium">For</th><th className="py-1 pr-3 font-medium">Meeting done by</th><th className="py-1 pr-3 text-right font-medium">On</th>
             <th className="py-1 pr-3 font-medium">Shares (level · %)</th><th className="py-1 text-right font-medium">Into the pool</th>
           </tr>
         </thead>
@@ -518,6 +540,7 @@ function PoolBreakdown({ g, currency, who, onInvoice }: { g: CsCommissionPoolSha
                     : <span className="text-foreground-muted">—</span>}
                 </td>
                 <td className="py-1 pr-3">{METHOD[c.method] ?? c.method}{c.initiator ? <span className="text-foreground-muted"> · by {c.initiator}</span> : null}</td>
+                <td className="py-1 pr-3"><MeetingCell m={c.meeting} currency={currency} /></td>
                 <td className="py-1 pr-3 text-right font-numeric">
                   {c.baseMinor !== undefined ? <>{money(c.baseMinor, currency)}<span className="block text-[11px] text-foreground-muted">{usd(c.baseUsd ?? 0)}</span></> : <span className="text-foreground-muted">—</span>}
                 </td>

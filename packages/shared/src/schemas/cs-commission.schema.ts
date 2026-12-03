@@ -139,6 +139,26 @@ export function csAdjustmentNetMinor(list: Array<Pick<CsCommissionAdjustment, "t
 
 export type CsCommissionState = "waiting" | "ready" | "approved" | "paid" | "rejected";
 
+/**
+ * Who held the meeting behind a payment, and what it paid them (2026-12-03), in the currency of whoever's line it is —
+ * to show only. A Chief's own meeting pays no meeting commission; chiefMinor is their Chief's % on the same payment.
+ */
+export interface CsCommissionMeeting {
+  name: string;
+  /** "None" was picked: nobody held one. */
+  none: boolean;
+  chief: boolean;
+  /** Their counting was stopped, so it paid nobody. */
+  stopped: boolean;
+  percentage: number;
+  baseMinor: number;
+  amountMinor: number;
+  amountUsd: number;
+  chiefPercentage: number;
+  chiefMinor: number;
+  chiefUsd: number;
+}
+
 /** One accrual in a Senior/Junior pool: a bonus or deposit's Junior or Senior share, paid into the Chief's pool. */
 export interface CsCommissionPoolCredit {
   id: string;
@@ -159,6 +179,7 @@ export interface CsCommissionPoolCredit {
   initiator?: string;
   fundingId?: string;
   invoice?: { id: string; number: string; orgId: string } | null;
+  meeting?: CsCommissionMeeting | null;
 }
 
 /**
@@ -215,6 +236,8 @@ export interface CsCommissionCredit {
   invoice: { id: string; number: string; orgId: string } | null;
   /** Their share of a split Senior/Junior pool, not a credit on one bonus or deposit (2026-11-07). */
   fromPool?: boolean;
+  /** Absent from an older CS Portal or API. */
+  meeting?: CsCommissionMeeting | null;
 }
 
 export interface CsCommissionStage { status: string; by: string; at: string | null }

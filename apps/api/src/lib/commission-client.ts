@@ -398,6 +398,12 @@ export async function lookupCommissionStudents(codes: string[]): Promise<Map<str
 
 /* ── The CS commission finance pays (2026-11-03) ─────────────────────────── */
 
+/** Who held the meeting behind a payment, and what it paid them, in USD (2026-12-03) — from a CS Portal that sends it. */
+export interface PortalCsMeeting {
+  name: string; none: boolean; chief: boolean; stopped: boolean;
+  percentage: number; base_usd: number; amount_usd: number; chief_percentage: number; chief_usd: number;
+}
+
 /** A CS's credits for a period as the CS Portal gives them (backend finance/csCommission.ts there), in USD. */
 export interface PortalCsCommissionPerson {
   recipient_id: string;
@@ -415,6 +421,7 @@ export interface PortalCsCommissionPerson {
     funding_id?: string;
     /** A share of a split Senior/Junior pool (2026-11-07). */
     from_pool?: boolean;
+    meeting?: PortalCsMeeting | null;
   }>;
   approval: {
     overall_status: string;
@@ -439,7 +446,7 @@ export interface PortalCsPoolShare {
   group_id: string; group_name: string; method: string; total_usd: number; share_usd: number;
   /** share_usd: each member's own share, from a CS Portal that pays it so (2026-11-07). */
   members: Array<{ id: string; name: string; share_usd?: number }>;
-  credits: Array<{ id: string; date: string; student: string; method: string; level: number; position: string; percentage: number; base_usd: number; amount_usd: number; held_by: string; txn_id: string; initiator: string; funding_id: string }>;
+  credits: Array<{ id: string; date: string; student: string; method: string; level: number; position: string; percentage: number; base_usd: number; amount_usd: number; held_by: string; txn_id: string; initiator: string; funding_id: string; meeting?: PortalCsMeeting | null }>;
 }
 export interface PortalCsPool {
   group_id: string; group_name: string; method: string; total_usd: number; share_usd: number;

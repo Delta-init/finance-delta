@@ -45,6 +45,7 @@ router.post("/runs/:id/commissions/pull", requirePermission("payroll:write"), c.
 router.post("/runs/:id/cs-commission/pull", requirePermission("payroll:write"), c.pullCsCommission);
 router.post("/runs/:id/slabs/pull", requirePermission("payroll:write"), c.pullSlabSalaries);
 router.post("/runs/:id/pulls/undo", requirePermission("payroll:write"), validateBody(undoPullSchema), c.undoPull);
+router.post("/runs/:id/lines/refresh", requirePermission("payroll:write"), c.refreshLines);
 router.delete("/runs/:id/adjustments/:externalId", requirePermission("payroll:write"), c.removeAdjustment);
 
 // Sign-off and payment. "pay" is its own permission, separate from approve and

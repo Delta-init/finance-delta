@@ -324,6 +324,35 @@ async function main() {
     const back = await payroll.getRun(orgId, runId);
     check("…pulled again: the run is as it was", sig(back) === sig(before) && back.totals.payableMinor === before.totals.payableMinor, `${sig(back)} vs ${sig(before)}`);
   }
+
+  // ── Refresh from HRMS (2026-12-04) ─────────────────────────────────────
+  // A payslip changed in HRMS after the import kept its old lines here while its net pay moved: 4,000 of earnings, no
+  // deduction, 3,900 payable. Here one person's lines are put a step behind by hand — a deduction dropped — and the
+  // refresh brings them back; accounts' own items, on the HRMS payslip too, are not listed a second time.
+  {
+    const before = await payroll.getRun(orgId, runId);
+    const adds = (r: typeof before, up: boolean) => (l: (typeof before.lines)[number]) =>
+      l.grossMinor - l.deductionsMinor === l.netFromHrmsMinor
+      && (!up || !r.adjustments.some((a) => a.lineId === l.id && a.kind === "addition" && l.earnings.some((e) => e.label === a.label)));
+    check("every payslip's lines add up to its net pay from HRMS", before.lines.every(adds(before, false)),
+      before.lines.filter((l) => !adds(before, false)(l)).map((l) => l.name).join(", "));
+    const victim = before.lines.find((l) => l.deductions.length > 0 && before.adjustments.some((a) => a.lineId === l.id))
+      ?? before.lines.find((l) => l.deductions.length > 0)!;
+    await PayrollRun.updateOne({ _id: before.id, "lines._id": victim.id }, { $set: { "lines.$.deductions": [], "lines.$.deductionsMinor": 0 } });
+    const stale = (await payroll.getRun(orgId, runId)).lines.find((l) => l.id === victim.id)!;
+    check("a payslip a step behind: no deduction listed, the pay less than the earnings", stale.deductions.length === 0 && stale.grossMinor !== stale.netFromHrmsMinor);
+    const refreshed = await adjustments.refreshLinesFromHrms(orgId, runId);
+    const after = await payroll.getRun(orgId, runId);
+    const fixed = after.lines.find((l) => l.id === victim.id)!;
+    check("Refresh from HRMS: that payslip's deductions are back", refreshed.changed === 1 && fixed.deductions.length === victim.deductions.length
+      && fixed.deductionsMinor === victim.deductionsMinor, refreshed.message);
+    check("…every payslip adds up, accounts' own additions not listed twice", after.lines.every(adds(after, true)),
+      after.lines.filter((l) => !adds(after, true)(l)).map((l) => l.name).join(", "));
+    check("…HRMS's net pay is the run's for everybody", refreshed.netDiffers.length === 0, refreshed.netDiffers.join(", "));
+    check("…nobody's pay moved", after.totals.payableMinor === before.totals.payableMinor
+      && after.lines.every((l) => l.payableMinor === before.lines.find((b) => b.id === l.id)!.payableMinor));
+    check("…refreshed again: nothing to change", (await adjustments.refreshLinesFromHrms(orgId, runId)).changed === 0);
+  }
   // The CRM salary slabs (2026-11-01): Aisha's contract is 12,000; HR sent a whole month, no days off.
   const onSlab = (salary: number, more: object[] = []) => [
     { crm: "delta", crmName: "Sales CRM", userId: "crm-aisha", name: "Aisha", email: "E2E001@e2e.local", role: "sales", level: "A", salary, currency: "AED", percent: 100, earned: 230, payable: 230 },

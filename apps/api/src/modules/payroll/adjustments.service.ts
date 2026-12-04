@@ -1,7 +1,7 @@
 import { Types } from "mongoose";
 import { MENTORS_CRM } from "@delta/shared";
 import { AppError } from "../../lib/http";
-import { hrmsClient, type HrmsAdjustmentOutcome, type HrmsSettle } from "../../lib/hrms-client";
+import { hrmsClient, type HrmsAdjustmentOutcome, type HrmsBatch, type HrmsSettle } from "../../lib/hrms-client";
 import { CommissionRecord } from "../commission/commission-record.model";
 import { CrmCommissionPayout } from "../crm-commission/crm-commission-payout.model";
 import { CsCommissionPayout } from "../cs-commission/cs-commission-payout.model";
@@ -15,6 +15,7 @@ import { recalculate, lineAdjustmentTotal, type RecalcAdjustment, type RecalcRun
 import { isAttendance, slabDifference } from "./slab";
 import { afterPayChange, lastPaymentOf } from "./payment.service";
 import { requireHrmsRun } from "./run-source";
+import { payslipLinesNow, sameLines } from "./payslip-lines";
 
 const oid = (id: string) => new Types.ObjectId(id);
 
@@ -147,6 +148,75 @@ function absorbOutcomes(run: PayrollRunDoc, outcomes: HrmsAdjustmentOutcome[]) {
   }
 }
 
+/**
+ * Each payslip's earnings and deductions as HRMS has them now (payslip-lines.ts) — for these people, or everybody.
+ * Only what is shown moves: the lines and their two totals. What somebody is owed is not touched here; where HRMS's
+ * net pay is not the run's, they are named so accounts can look.
+ */
+function syncLines(run: PayrollRunDoc, batch: HrmsBatch, only?: Set<string>) {
+  const byEmployee = new Map(batch.lines.map((l) => [l.employeeId, l]));
+  const changed: string[] = [];
+  const netDiffers: string[] = [];
+  for (const line of run.lines) {
+    if (only && !only.has(line.hrmsEmployeeId)) continue;
+    const slip = byEmployee.get(line.hrmsEmployeeId);
+    if (!slip) continue;
+    const own = run.adjustments.filter((a) => String(a.lineId) === String(line._id))
+      .map((a) => ({ kind: a.kind, label: a.label, amountMinor: a.amountMinor, recoveredMinor: a.recoveredMinor ?? 0 }));
+    const now = payslipLinesNow(
+      {
+        earnings: slip.earnings.map((e) => ({ label: e.label, amountMinor: toMinor(e.amount) })),
+        deductions: slip.deductions.map((d) => ({ label: d.label, amountMinor: toMinor(d.amount) })),
+      },
+      own,
+    );
+    const was = {
+      earnings: line.earnings.map((e) => ({ label: e.label, amountMinor: e.amountMinor })),
+      deductions: line.deductions.map((d) => ({ label: d.label, amountMinor: d.amountMinor })),
+    };
+    if (!sameLines(was.earnings, now.earnings) || !sameLines(was.deductions, now.deductions)) {
+      line.earnings = now.earnings as never;
+      line.deductions = now.deductions as never;
+      line.grossMinor = now.grossMinor;
+      line.deductionsMinor = now.deductionsMinor;
+      changed.push(line.name);
+    }
+    if (toMinor(slip.netPay) !== line.payableMinor) netDiffers.push(line.name);
+  }
+  if (changed.length) {
+    run.hrmsGrossMinor = run.lines.reduce((a, l) => a + l.grossMinor, 0);
+    run.hrmsDeductionsMinor = run.lines.reduce((a, l) => a + l.deductionsMinor, 0);
+  }
+  return { changed, netDiffers };
+}
+
+/**
+ * After HRMS rebuilt somebody's payslip for one of accounts' items: their lines again, so the run shows what the new
+ * net pay is made of. Best effort — the item itself has landed, and a run whose lines are a step behind says so on the
+ * page and has "Refresh from HRMS".
+ */
+async function syncLinesQuietly(run: PayrollRunDoc, hrmsEmployeeIds: string[]) {
+  if (!hrmsEmployeeIds.length) return;
+  try {
+    syncLines(run, await hrmsClient.payrollBatch(run.hrmsOrgId, run.period), new Set(hrmsEmployeeIds));
+  } catch { /* shown as a difference on the page */ }
+}
+
+/** "Refresh from HRMS" on a run: every payslip's lines as HRMS has them now. Nobody's pay changes. */
+export async function refreshLinesFromHrms(orgId: string, runId: string) {
+  const run = await loadRun(orgId, runId);
+  requireHrmsRun(run, "Refresh from HRMS");
+  const { changed, netDiffers } = syncLines(run, await hrmsClient.payrollBatch(run.hrmsOrgId, run.period));
+  if (changed.length) await run.save();
+  const parts = [changed.length
+    ? `${changed.length} payslip(s) brought up to date: ${changed.join(", ")}.`
+    : "Every payslip already reads as HRMS has it."];
+  if (netDiffers.length) {
+    parts.push(`HRMS has a different net pay for ${netDiffers.join(", ")} — their pay was not changed here; add or remove something for them, or send the month back to HR.`);
+  }
+  return { changed: changed.length, netDiffers, message: parts.join(" ") };
+}
+
 export interface AddAdjustmentInput {
   lineId: string;
   kind: "addition" | "deduction";
@@ -221,6 +291,7 @@ export async function addAdjustments(
 
   absorbOutcomes(run, result.outcomes);
   recalculate(run as unknown as RecalcRun);
+  await syncLinesQuietly(run, [...new Set(result.outcomes.map((o) => o.employeeId))]);
 
   // HRMS rebuilds the payslip as it applies an item, and the rebuilt one could still take somebody below what they
   // have been paid. Then the items come back off HRMS, their payslip as it was, and nothing here is saved.
@@ -290,6 +361,7 @@ export async function pullCommissions(orgId: string, runId: string, actor: { use
 
   absorbOutcomes(run, result.outcomes);
   recalculate(run as unknown as RecalcRun);
+  await syncLinesQuietly(run, [...new Set(result.outcomes.map((o) => o.employeeId))]);
   await run.save();
 
   // The commission records themselves are NOT marked paid here. They are paid
@@ -337,6 +409,7 @@ export async function pullCsCommission(orgId: string, runId: string, actor: { us
   }
   absorbOutcomes(run, result.outcomes);
   recalculate(run as unknown as RecalcRun);
+  await syncLinesQuietly(run, [...new Set(result.outcomes.map((o) => o.employeeId))]);
   await afterPayChange(orgId, run, touched.map((l) => String(l._id)));
   await run.save();
   const total = staged.reduce((a, x) => a + toMinor(x.amount), 0);
@@ -616,6 +689,7 @@ export async function pullSlabSalaries(orgId: string, runId: string, actor: { us
     outcomes = (await hrmsClient.applyAdjustments(run.hrmsOrgId, run.period, staged)).outcomes;
     absorbOutcomes(run, outcomes);
     recalculate(run as unknown as RecalcRun);
+    await syncLinesQuietly(run, [...new Set(outcomes.map((o) => o.employeeId))]);
     await run.save();
   }
 
@@ -708,6 +782,7 @@ export async function removeAdjustment(orgId: string, runId: string, externalId:
   if (csPayouts.length) await CsCommissionPayout.updateMany({ _id: { $in: csPayouts }, state: "approved" }, { $set: { payrollRunId: null, payrollRunNumber: "" } });
   run.adjustments.splice(index, 1);
   recalculate(run as unknown as RecalcRun);
+  if (line) await syncLinesQuietly(run, [line.hrmsEmployeeId]);
   if (line) await afterPayChange(orgId, run, [String(line._id)]);
   await run.save();
   return { message: "Adjustment removed", externalId };

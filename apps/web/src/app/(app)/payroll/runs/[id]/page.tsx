@@ -689,6 +689,36 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
                 .map(([c, rs]) => ({ title: PLACE[c] ? `${PLACE[c]} (${c})` : c, rows: rs, total: true }));
               return sheets.length > 1 ? [...sheets, { title: "All", rows }] : sheets;
             }}
+            // Every line (2026-12-04: "every line detail"): what "Show every line" shows — each earning, each
+            // deduction and each thing accounts added, by name, a row each. Deductions are minus, so a person's rows
+            // add up to what they are paid.
+            excelExtraSheets={(rows) => {
+              const SOURCE: Record<string, string> = {
+                commission: "Commission", crm_commission: "CRM commission", cs_commission: "CS commission",
+                crm_slab: "Salary slab", manual: "By accounts",
+              };
+              const out: Array<Array<string | number>> = [
+                ["Code", "Name", "Department", "Currency", "Type", "Line", "Amount", "Note"],
+              ];
+              for (const l of rows) {
+                const cur = l.currency || l.runCurrency;
+                const head = [l.employeeCode, l.name, l.departmentName || "", cur];
+                for (const e of l.earnings) out.push([...head, "Earning", e.label, money(e.amountMinor), ""]);
+                for (const d of l.deductions) out.push([...head, "Deduction", d.label, -money(d.amountMinor), ""]);
+                for (const a of adjustmentsByLine.get(l.id) ?? []) {
+                  const note = [
+                    a.notes,
+                    a.afterApproval ? `Added after approval${a.createdByName ? ` by ${a.createdByName}` : ""}` : "",
+                    a.outstandingMinor > 0 ? `Only ${money(a.recoveredMinor)} recovered, ${money(a.outstandingMinor)} carried forward` : "",
+                  ].filter(Boolean).join(" · ");
+                  out.push([
+                    ...head, `${SOURCE[a.source] ?? "By accounts"}: ${a.kind === "deduction" ? "deduction" : "addition"}`,
+                    a.label, a.kind === "deduction" ? -money(a.amountMinor) : money(a.amountMinor), note,
+                  ]);
+                }
+              }
+              return [{ title: "Every line", rows: out }];
+            }}
           />
           <Button variant="ghost" size="sm" onClick={() => setAllOpen(!allOpen)}>
             {allOpen ? "Hide the lines" : "Show every line"}

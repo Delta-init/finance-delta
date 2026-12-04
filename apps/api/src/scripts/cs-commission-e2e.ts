@@ -394,6 +394,25 @@ check("…nothing left to pay: not approved, and not left released in the CS Por
   && !(await CsCommissionPayout.exists({ recipientId: ZERO })) && portal.people.find((p) => p.recipient_id === ZERO).approval.overall_status === "pending_finance_approval");
 portal.people = portal.people.filter((p) => p.recipient_id !== ZERO);
 
+step("4c. Approve before the CS Portal, with a reason (2026-12-04) — for payroll to pull");
+const EARLY = "65a00000000000000000000b";
+portal.people.push({ recipient_id: EARLY, name: "Mentor Esha", email: "mentor.esha@e2e-cs.test", location: "dubai", total_usd: 20, credits: [credit("c11", 20)],
+  approval: { overall_status: "pending_broker_approval", broker: stage(), academic: stage(), finance: stage(), released_at: null, released_by: "", by_finance: false } });
+const approveEarly = (reason: string) => svc.approveCsCommission(ORG, MONA, false, approveCsCommissionSchema.parse({ kind: "bonus", period: P, recipientId: EARLY, reason }));
+check("waiting in the CS Portal, no reason: refused, asking for one — nothing approved",
+  /Give a reason/.test(await refusal(approveEarly(""))) && !(await CsCommissionPayout.exists({ recipientId: EARLY })) && portal.people.find((p) => p.recipient_id === EARLY).approval.overall_status === "pending_broker_approval");
+check("not a manager, with a reason: still refused", /tagged Manager/.test(await refusal(svc.approveCsCommission(ORG, ASHA, false, approveCsCommissionSchema.parse({ kind: "bonus", period: P, recipientId: EARLY, reason: "Payroll" })))));
+const earlyOk = await approveEarly("Paid with November payroll");
+const ep = await CsCommissionPayout.findOne({ recipientId: EARLY }).lean<any>();
+const er = portal.people.find((p) => p.recipient_id === EARLY).approval;
+check("with a reason: approved — AED 73.40, marked before the CS Portal, the reason as its note", earlyOk.approved === true && ep?.state === "approved" && ep?.amountMinor === 7340 && ep?.beforePortal === true && ep?.approvalNote === "Paid with November payroll", j(ep));
+check("…released in the CS Portal as finance's, the reason kept there", er.overall_status === "released" && er.finance_override === true && er.override_reason === "Paid with November payroll", j(er));
+check("…on the page: approved, waiting to be paid or pulled into payroll", row(await period(), EARLY).state === "approved");
+check("…never twice", /already approved/.test(await refusal(approveEarly("Again"))));
+const undo = await revoke(MONA, EARLY);
+check("revoked: gone here, back with the broker admin there", !!undo && !(await CsCommissionPayout.exists({ recipientId: EARLY })) && portal.people.find((p) => p.recipient_id === EARLY).approval.overall_status === "pending_broker_approval", j(portal.people.find((p) => p.recipient_id === EARLY).approval));
+portal.people = portal.people.filter((p) => p.recipient_id !== EARLY);
+
 step("5. The CS Portal down, or not yet updated");
 portal.mode = "down";
 check("down: said plainly", /UNAVAILABLE.*database can't be reached/.test(await refusal(period())));

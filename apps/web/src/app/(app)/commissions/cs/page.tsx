@@ -356,7 +356,8 @@ function CsTable({ people, kind, period, ended, canApprove, canPay, onApprove, o
                       {(p.state === "waiting" || p.state === "ready") && (ended || !!p.stopped) && payMinor(p) > 0 && canApprove && (
                         <div className="flex justify-end gap-2">
                           {/* Stopped, in a period still running: the CS Portal's own approvals cannot run there, so finance's is the one there is. */}
-                          {(p.state === "ready" || (!!p.stopped && !ended)) && (
+                          {/* Approve while it waits in the CS Portal too, with a reason (2026-12-04): then payroll can pull it. */}
+                          {(p.state === "ready" || ended || !!p.stopped) && (
                             <Button size="sm" variant={canPay ? "outline" : undefined} onClick={() => onApprove(p)}><Check className="h-3.5 w-3.5" /> Approve</Button>
                           )}
                           {/* Approve and pay in one step — while it waits in the CS Portal too, with a reason (2026-11-06). */}
@@ -746,12 +747,17 @@ function AdjustDialog({ pick, kind, period, onClose }: { pick: Pick | null; kind
 function ApproveDialog({ pick, kind, period, onClose }: { pick: Pick | null; kind: CsCommissionKind; period: string; onClose: () => void }) {
   const approve = useApproveCsCommission();
   const [note, setNote] = useState("");
+  const [reason, setReason] = useState("");
+  // Still with the broker admin or academic head in the CS Portal (2026-12-04): finance approves before them, with a reason.
+  const early = pick?.person.state === "waiting" && !pick.person.stopped;
+  const waitingFor = pick?.person.approval.overall === "pending_academic_approval" ? "the academic head" : "the broker admin";
   const submit = async () => {
     if (!pick) return;
+    if (early && !reason.trim()) { toast.error("Say why it is approved before the CS Portal's approvals"); return; }
     try {
-      await approve.mutateAsync({ kind, period, recipientId: pick.person.recipientId, note: note.trim() });
+      await approve.mutateAsync({ kind, period, recipientId: pick.person.recipientId, note: note.trim(), reason: early ? reason.trim() : "" });
       toast.success(`${pick.person.name}'s ${periodName(kind, period)} commission approved — released in the CS Portal; accounts can pay it now`);
-      setNote("");
+      setNote(""); setReason("");
       onClose();
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : "Could not approve it");
@@ -759,14 +765,23 @@ function ApproveDialog({ pick, kind, period, onClose }: { pick: Pick | null; kin
   };
   const p = pick?.person;
   return (
-    <Dialog open={!!pick} onOpenChange={(o) => { if (!o) { setNote(""); onClose(); } }}>
+    <Dialog open={!!pick} onOpenChange={(o) => { if (!o) { setNote(""); setReason(""); onClose(); } }}>
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>Approve CS commission</DialogTitle>
           <DialogDescription>
-            {p ? `${p.name} · ${kind === "bonus" ? "Bonus" : "Deposit"} · ${periodName(kind, period)} — ${money(payMinor(p), p.currency)}${(p.adjustments ?? []).length ? ` after ${(p.adjustments ?? []).length} addition${(p.adjustments ?? []).length === 1 ? "" : "s"} or deduction${(p.adjustments ?? []).length === 1 ? "" : "s"}` : ""} (${usd(dueUsd(p))}, ${p.credits.length} credit${p.credits.length === 1 ? "" : "s"}${(p.poolMinor ?? 0) > 0 ? ` and ${money(p.poolMinor ?? 0, p.currency)} from their pool, which is split first` : ""}). This is the CS Portal's Finance step: their credits are released there, and the amount is frozen here for accounts to pay.` : ""}
+            {p ? `${p.name} · ${kind === "bonus" ? "Bonus" : "Deposit"} · ${periodName(kind, period)} — ${money(payMinor(p), p.currency)}${(p.adjustments ?? []).length ? ` after ${(p.adjustments ?? []).length} addition${(p.adjustments ?? []).length === 1 ? "" : "s"} or deduction${(p.adjustments ?? []).length === 1 ? "" : "s"}` : ""} (${usd(dueUsd(p))}, ${p.credits.length} credit${p.credits.length === 1 ? "" : "s"}${(p.poolMinor ?? 0) > 0 ? ` and ${money(p.poolMinor ?? 0, p.currency)} from their pool, which is split first` : ""}). This is the CS Portal's Finance step: their credits are released there, and the amount is frozen here for accounts to pay — or for payroll's Pull CS commission.` : ""}
           </DialogDescription>
         </DialogHeader>
+        {early && (
+          <div className="space-y-1.5">
+            <p className="rounded-md bg-warning/10 px-3 py-2 text-xs text-warning">
+              Still with {waitingFor} in the CS Portal. Approving now releases it before {waitingFor === "the broker admin" ? "the broker admin and academic head" : "the academic head"} approve — the CS Portal keeps your reason on the release.
+            </p>
+            <Label htmlFor="cs-approve-reason">Reason</Label>
+            <Input id="cs-approve-reason" value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Paid with November payroll" />
+          </div>
+        )}
         <div className="space-y-1.5">
           <Label htmlFor="cs-approve-note">Note (optional)</Label>
           <Input id="cs-approve-note" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="For accounts" />

@@ -115,18 +115,20 @@ const meetingCells = (m: CsCommissionMeeting | null | undefined): Cell[] => {
 function csPersonSheet(p: CsCommissionPerson, title: string): Sheet {
   const cur = p.currency;
   const header: Cell[] = ["Date", "Student", "Transaction", "Invoice", "For", "Raised by", "Meeting done by", "Mentor %", `Mentor amount (${cur})`, "Level",
-    `On (${cur})`, "%", `Commission (${cur})`, "Commission (USD)"];
+    `On (${cur})`, "%", `Commission (${cur})`, "Commission (USD)", "Paid in rupees (INR)", "Commission in rupees (INR)"];
   const rows = p.credits.map((c): Cell[] => [day(c.date), c.student, c.txnId, c.invoice?.number ?? "", METHOD[c.method] ?? c.method, c.initiator,
     ...meetingCells(c.fromPool ? null : c.meeting), c.fromPool ? "Pool share" : `${c.level}${c.position ? ` · ${c.position}` : ""}`,
-    c.fromPool ? "" : major(c.baseMinor), c.fromPool ? "" : c.percentage, major(c.amountMinor), cents(c.amountUsd)]);
+    c.fromPool ? "" : major(c.baseMinor), c.fromPool ? "" : c.percentage, major(c.amountMinor), cents(c.amountUsd),
+    c.baseInrMinor ? major(c.baseInrMinor) : "", c.inrMinor ? major(c.inrMinor) : ""]);
   const sum = (list: Cell[][], i: number) => cents(list.reduce((t, r) => t + (typeof r[i] === "number" ? (r[i] as number) : 0), 0));
-  const total = (label: string, amount: number, usd: number): Cell[] => header.map((_, i) => (i === 0 ? label : i === 12 ? amount : i === 13 ? usd : ""));
-  const out: Cell[][] = [header, ...rows, total(`Total, ${rows.length} credit${rows.length === 1 ? "" : "s"}`, sum(rows, 12), sum(rows, 13))];
+  const total = (label: string, amount: number, usd: number, inr: number | "" = ""): Cell[] => header.map((_, i) => (i === 0 ? label : i === 12 ? amount : i === 13 ? usd : i === 15 ? inr : ""));
+  const out: Cell[][] = [header, ...rows, total(`Total, ${rows.length} credit${rows.length === 1 ? "" : "s"}`, sum(rows, 12), sum(rows, 13), sum(rows, 15) || "")];
   for (const g of p.pool ?? []) {
     const own = g.credits.filter((c) => c.heldBy === p.name);
     out.push([], [`Pool, not split yet: ${g.groupName || "Pool"} · ${METHOD[g.method] ?? g.method}`],
       ...own.map((c): Cell[] => [day(c.date), c.student, c.txnId ?? "", c.invoice?.number ?? "", METHOD[c.method] ?? c.method, c.initiator ?? "", ...meetingCells(c.meeting),
-        c.position || `L${c.level}`, major(c.baseMinor), c.percentage, major(c.amountMinor), cents(c.amountUsd)]),
+        c.position || `L${c.level}`, major(c.baseMinor), c.percentage, major(c.amountMinor), cents(c.amountUsd),
+        c.baseInrMinor ? major(c.baseInrMinor) : "", c.inrMinor ? major(c.inrMinor) : ""]),
       total("Their share of this pool", Number(major(g.shareMinor)), cents(g.shareUsd)));
   }
   const adjustments = p.payout?.adjustments ?? (p.payout ? [] : p.adjustments ?? []);
@@ -136,7 +138,17 @@ function csPersonSheet(p: CsCommissionPerson, title: string): Sheet {
   }
   const payCur = p.payout?.currency ?? cur;
   out.push([], [`To pay (${payCur})`, csRow(p)[9]!], ["Status", CS_STATE[p.state] ?? p.state]);
+  const rupee = csRupeeCells(p);
+  if (rupee[0] !== "") out.push(["From rupee payments, paid apart (INR)", rupee[0]!], ["Rupee part", rupee[1]!]);
   return { title, rows: out };
+}
+
+/** Their rupee part (2026-12-04): the rupees, where it has got, and when it was paid — blank for somebody with none. */
+function csRupeeCells(p: CsCommissionPerson): Cell[] {
+  const o = p.inrPayout;
+  const rupees = o ? o.amountMinor : (p.inrMinor ?? 0) + (p.poolInrMinor ?? 0);
+  if (!o && !rupees) return ["", "", ""];
+  return [major(rupees), o ? (o.state === "paid" ? "Paid" : o.payrollRunNumber ? `In payroll ${o.payrollRunNumber}` : "Approved, to be paid") : "Not approved yet", o?.paidOn ?? ""];
 }
 
 /** A person's Overview row — what was approved once it is, in the currency it was approved in. */
@@ -147,12 +159,14 @@ function csRow(p: CsCommissionPerson): Cell[] {
   const adjusted = payout ? payout.amountMinor - (payout.baseMinor ?? payout.amountMinor) : p.adjustmentMinor ?? 0;
   return [p.name, p.email, p.location === "bangalore" ? "Bangalore" : "Dubai", payout?.currency ?? p.currency, p.credits.length, major(commission), payout ? "" : major(p.poolMinor ?? 0),
     cents(payout ? payout.amountUsd : p.totalUsd + (p.poolUsd ?? 0)), major(adjusted), major(payout ? payout.amountMinor : Math.max(0, due + (p.adjustmentMinor ?? 0))),
-    CS_STATE[p.state] ?? p.state, major(payout?.amountMinor), payout?.state === "paid" ? major(payout.amountMinor) : "", payout?.paidOn ?? "", payout?.reference ?? "", p.stopped ? `Yes: ${p.stopped.reason}` : ""];
+    CS_STATE[p.state] ?? p.state, major(payout?.amountMinor), payout?.state === "paid" ? major(payout.amountMinor) : "", payout?.paidOn ?? "", payout?.reference ?? "", p.stopped ? `Yes: ${p.stopped.reason}` : "",
+    ...csRupeeCells(p)];
 }
 
 export function csCommissionSheets(data: CsCommissionPeriod): Sheet[] {
+  // The last three (2026-12-04): what came from rupee payments, kept in rupees for somebody paid in AED — never added to the rest.
   const header: Cell[] = ["Name", "Email", "Location", "Currency", "Credits", "Commission", "Of it, pool share not split yet", "USD", "Additions and deductions", "To pay",
-    "Status", "Approved", "Paid", "Paid on", "Reference", "Counting stopped"];
+    "Status", "Approved", "Paid", "Paid on", "Reference", "Counting stopped", "Rupee payments (INR)", "Rupee part", "Rupee part paid on"];
   const rows = data.people.map(csRow);
   const same = (n: string) => data.people.filter((x) => x.name.trim().toLowerCase() === n.trim().toLowerCase()).length > 1;
   return [{ title: "Overview", rows: [header, ...rows, ...totalsByCurrency(rows, 3, [4, 5, 6, 7, 8, 9, 11, 12])] },

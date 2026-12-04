@@ -112,7 +112,7 @@ const server = http.createServer((req, res) => {
         shares: g.members.map((m: any) => ({ id: m.id, name: m.name, share_usd: m.share_usd })) }] } });
     }
     if (!who) return refuse("NOTHING_TO_APPROVE", "No commission for this person in the period.");
-    const answer = (already: boolean, override = false) => send(200, { success: true, data: { already, total_usd: who.total_usd, credit_ids: who.credits.map((c: any) => c.id), name: who.name, email: who.email, location: who.location, finance_override: override,
+    const answer = (already: boolean, override = false) => send(200, { success: true, data: { already, total_usd: who.total_usd, total_inr: who.total_inr, total_inr_usd: who.total_inr_usd, credit_ids: who.credits.map((c: any) => c.id), name: who.name, email: who.email, location: who.location, finance_override: override,
       adjustments: who.adjustments ?? [], stopped: who.stopped ?? null } });
     if (url.pathname.endsWith("/approve")) {
       if (!portal.ended && !who.stopped) return refuse("PERIOD_OPEN", "This period is still running — stop counting their commission first.");
@@ -412,6 +412,67 @@ check("…never twice", /already approved/.test(await refusal(approveEarly("Agai
 const undo = await revoke(MONA, EARLY);
 check("revoked: gone here, back with the broker admin there", !!undo && !(await CsCommissionPayout.exists({ recipientId: EARLY })) && portal.people.find((p) => p.recipient_id === EARLY).approval.overall_status === "pending_broker_approval", j(portal.people.find((p) => p.recipient_id === EARLY).approval));
 portal.people = portal.people.filter((p) => p.recipient_id !== EARLY);
+
+step("What was paid in rupees, in rupees (2026-12-04)");
+{
+  const RAVI = "65a0000000000000000000a1", SITA = "65a0000000000000000000a2", ONLY = "65a0000000000000000000a3";
+  const ready = () => ({ overall_status: "pending_finance_approval", broker: stage("approved"), academic: stage("approved"), finance: stage(), released_at: null, released_by: "", by_finance: false });
+  portal.ended = true;
+  portal.people.push(
+    // Dubai: USD 100, of which INR 2,000 stands for USD 20 — AED on the other 80, the rupees apart.
+    { recipient_id: RAVI, name: "Mentor Ravi", email: "mentor.ravi@e2e-cs.test", location: "dubai", total_usd: 100, total_inr: 2000, total_inr_usd: 20,
+      credits: [credit("r1", 80), { ...credit("r2", 20), base_inr: 20000, amount_inr: 2000, inr_usd: 20 }], approval: ready() },
+    // Bangalore: USD 50, of which INR 1,500 stands for USD 15 — one figure in rupees: 35 × 100 + 1,500.
+    { recipient_id: SITA, name: "Mentor Sita", email: "mentor.sita@e2e-cs.test", location: "bangalore", total_usd: 50, total_inr: 1500, total_inr_usd: 15,
+      credits: [credit("s1", 35), { ...credit("s2", 15), base_inr: 15000, amount_inr: 1500, inr_usd: 15 }], approval: ready() },
+    // Dubai, nothing but rupees.
+    { recipient_id: ONLY, name: "Mentor Omar", email: "mentor.omar@e2e-cs.test", location: "dubai", total_usd: 12, total_inr: 1200, total_inr_usd: 12,
+      credits: [{ ...credit("o1", 12), base_inr: 12000, amount_inr: 1200, inr_usd: 12 }], approval: ready() },
+  );
+  const payPart = (who: string, part: "main" | "inr", o = ORG) => svc.payCsCommission(o, ASHA, payCsCommissionSchema.parse({
+    kind: "bonus", period: P, recipientId: who, part, paidOn: "2026-11-03", paymentMethod: "bank_transfer", reference: `TRX-${who.slice(-2)}-${part}`, category: "sales_commission",
+    receipt: { name: "receipt.pdf", key: receiptKey(o), size: 1234, mimeType: "application/pdf" },
+  }));
+  let w = await period();
+  const before = { aed: w.totals.find((t) => t.currency === "AED")?.amountMinor ?? 0, inr: w.totals.find((t) => t.currency === "INR")?.amountMinor ?? 0 };
+  check("Ravi (Dubai): AED 293.60 on the USD 80 not from rupees, and INR 2,000.00 apart", row(w, RAVI).amountMinor === 29360 && row(w, RAVI).inrMinor === 200000 && row(w, RAVI).currency === "AED", j({ a: row(w, RAVI).amountMinor, i: row(w, RAVI).inrMinor }));
+  check("…his credits: one all AED, one all rupees (on INR 20,000)", row(w, RAVI).credits[0]!.amountMinor === 29360 && !row(w, RAVI).credits[0]!.inrMinor
+    && row(w, RAVI).credits[1]!.amountMinor === 0 && row(w, RAVI).credits[1]!.inrMinor === 200000 && row(w, RAVI).credits[1]!.baseInrMinor === 2000000, j(row(w, RAVI).credits));
+  check("Sita (Bangalore): one figure, INR 5,000.00 — her rupees as they were, the rest × 100; no part apart", row(w, SITA).amountMinor === 500000 && !row(w, SITA).inrMinor && row(w, SITA).credits[1]!.amountMinor === 150000, j(row(w, SITA)));
+  check("Omar: nothing in AED, INR 1,200.00", row(w, ONLY).amountMinor === 0 && row(w, ONLY).inrMinor === 120000);
+  check("a person without rupee payments is as before", row(w, MEERA).inrMinor === undefined);
+
+  await approve(MONA, RAVI);
+  const ravi = await CsCommissionPayout.find({ recipientId: RAVI, period: P }).sort({ key: 1 }).lean<any[]>();
+  check("approved: two payouts — AED 293.60 and, apart, INR 2,000.00 — both approved", ravi.length === 2 && ravi[0].part === "main" && ravi[0].currency === "AED" && ravi[0].amountMinor === 29360 && ravi[0].amountUsd === 80
+    && ravi[1].part === "inr" && ravi[1].currency === "INR" && ravi[1].amountMinor === 200000 && ravi[1].amountUsd === 20 && ravi[1].key === `${ravi[0].key}:inr`, j(ravi));
+  check("…approved again: refused", /already approved/.test(await refusal(approve(MONA, RAVI))));
+  w = await period();
+  check("…shown: approved, with both payouts; the totals count each in its own currency", row(w, RAVI).state === "approved" && row(w, RAVI).payout?.amountMinor === 29360 && row(w, RAVI).inrPayout?.amountMinor === 200000
+    && (w.totals.find((t) => t.currency === "INR")?.approvedMinor ?? 0) >= 200000 && w.totals.find((t) => t.currency === "AED")!.amountMinor === before.aed && w.totals.find((t) => t.currency === "INR")!.amountMinor === before.inr, j(w.totals));
+  check("the rupee part from the AED books: refused — pay it from Bangalore's", /in INR — pay it from an organization that keeps its books in INR/.test(await refusal(payPart(RAVI, "inr"))));
+  const paidInr = await payPart(RAVI, "inr", BLR);
+  const inrExpense = await Expense.findById(paidInr.expense.id).lean<any>();
+  check("…from Bangalore's: an INR 2,000.00 expense there, said to be for rupee payments", inrExpense?.currency === "INR" && inrExpense.totalMinor === 200000 && String(inrExpense.organizationId) === BLR && /rupee payments/.test(inrExpense.description), j(inrExpense));
+  check("the approval can't be taken back once one part is paid", /rupee part is paid already/.test(await refusal(revoke(MONA, RAVI))));
+  const paidAed = await payPart(RAVI, "main");
+  const aedExpense = await Expense.findById(paidAed.expense.id).lean<any>();
+  check("the AED part from the AED books: AED 293.60", aedExpense?.currency === "AED" && aedExpense.totalMinor === 29360);
+  check("…each paid once", /paid already/.test(await refusal(payPart(RAVI, "inr", BLR))) && /paid already/.test(await refusal(payPart(RAVI, "main"))));
+
+  await approve(MONA, SITA);
+  const sita = await CsCommissionPayout.find({ recipientId: SITA, period: P }).lean<any[]>();
+  check("Sita approved: one payout, INR 5,000.00", sita.length === 1 && sita[0].part === "main" && sita[0].currency === "INR" && sita[0].amountMinor === 500000, j(sita));
+
+  await approve(MONA, ONLY);
+  const only = await CsCommissionPayout.find({ recipientId: ONLY, period: P }).lean<any[]>();
+  w = await period();
+  check("Omar approved: only the rupee payout — and he shows approved", only.length === 1 && only[0].part === "inr" && only[0].amountMinor === 120000 && row(w, ONLY).state === "approved" && row(w, ONLY).payout === null && row(w, ONLY).inrPayout?.state === "approved", j(only));
+  await revoke(MONA, ONLY);
+  check("…taken back: gone here, back with finance there", (await CsCommissionPayout.countDocuments({ recipientId: ONLY })) === 0 && portal.people.find((p) => p.recipient_id === ONLY).approval.overall_status === "pending_finance_approval");
+  check("a deduction comes off the AED part only: Omar has none to take it from",
+    /can't be more than what there is to pay — AED 0\.00/.test(await refusal(svc.addCsCommissionAdjustment(ORG, MONA, false, addCsCommissionAdjustmentSchema.parse({ kind: "bonus", period: P, recipientId: ONLY, type: "deduction", amountMinor: 100, reason: "Too much" })))));
+}
 
 step("5. The CS Portal down, or not yet updated");
 portal.mode = "down";

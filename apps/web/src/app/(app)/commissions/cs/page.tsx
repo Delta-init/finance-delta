@@ -49,7 +49,10 @@ const STAGE_LABEL: Record<string, string> = {
   pending_finance_approval: "With finance", released: "Released", rejected: "Rejected",
 };
 
-type Pick = { person: CsCommissionPerson };
+/** part "inr" (2026-12-04): their rupee part — what came from rupee payments, kept in INR and paid apart. */
+type Pick = { person: CsCommissionPerson; part?: "main" | "inr" };
+/** Their rupee part, paise: own credits and their pools' share — only somebody paid in AED has one. */
+const rupeeMinor = (p: CsCommissionPerson) => (p.inrMinor ?? 0) + (p.poolInrMinor ?? 0);
 /** What someone is owed for the period: their own credits, and their share of the pools not split yet (2026-11-07). */
 const dueMinor = (p: CsCommissionPerson) => p.amountMinor + (p.poolMinor ?? 0);
 const dueUsd = (p: CsCommissionPerson) => p.totalUsd + (p.poolUsd ?? 0);
@@ -145,7 +148,7 @@ export default function CsCommissionPage() {
             <PoolsCard pools={data.pools} kind={kind} period={period} ended={data.ended} canSplit={data.canApprove && data.canPay} onSplit={setSplitting} />
           )}
           <CsTable people={data.people} kind={kind} period={period} ended={data.ended} canApprove={data.canApprove} canPay={data.canPay}
-            onApprove={(person) => setApproving({ person })} onPay={(person) => setPaying({ person })} onRecord={(person) => setRecording({ person })}
+            onApprove={(person) => setApproving({ person })} onPay={(person, part) => setPaying({ person, part })} onRecord={(person) => setRecording({ person })}
             onStop={(person) => setStopping({ person })} onAdjust={(person) => setAdjusting({ person })} />
         </>
       )}
@@ -248,7 +251,7 @@ const tick = (s: CsCommissionStage) => (s.status === "approved" ? "✓" : s.stat
 
 function CsTable({ people, kind, period, ended, canApprove, canPay, onApprove, onPay, onRecord, onStop, onAdjust }: {
   people: CsCommissionPerson[]; kind: CsCommissionKind; period: string; ended: boolean; canApprove: boolean; canPay: boolean;
-  onApprove: (p: CsCommissionPerson) => void; onPay: (p: CsCommissionPerson) => void; onRecord: (p: CsCommissionPerson) => void;
+  onApprove: (p: CsCommissionPerson) => void; onPay: (p: CsCommissionPerson, part?: "main" | "inr") => void; onRecord: (p: CsCommissionPerson) => void;
   onStop: (p: CsCommissionPerson) => void; onAdjust: (p: CsCommissionPerson) => void;
 }) {
   const [open, setOpen] = useState<string | null>(null);
@@ -336,7 +339,18 @@ function CsTable({ people, kind, period, ended, canApprove, canPay, onApprove, o
                           incl. {money(p.poolMinor ?? 0, p.currency)} pool share, not split yet
                         </span>
                       )}
-                      {p.payout && p.payout.amountUsd !== p.totalUsd && p.credits.length > 0 && (
+                      {/* What came from rupee payments (2026-12-04): in rupees, apart — never added to the AED. */}
+                      {(rupeeMinor(p) > 0 || p.inrPayout) && (
+                        <span className="mt-1 block border-t border-border/60 pt-1 text-xs font-normal" title="Commission on what the student paid in rupees is kept in rupees and paid apart, from the Bangalore books or on a rupee payslip">
+                          <span className="block font-semibold">+ {money(p.inrPayout ? p.inrPayout.amountMinor : rupeeMinor(p), "INR")}</span>
+                          <span className="block text-foreground-muted">
+                            rupee payments{p.inrPayout
+                              ? p.inrPayout.state === "paid" ? ` — paid${p.inrPayout.paidOn ? ` ${p.inrPayout.paidOn}` : ""}` : p.inrPayout.payrollRunNumber ? ` — in payroll ${p.inrPayout.payrollRunNumber}` : " — approved, to pay"
+                              : ""}
+                          </span>
+                        </span>
+                      )}
+                      {p.payout && Math.abs(p.payout.amountUsd + (p.inrPayout?.amountUsd ?? 0) - p.totalUsd) > 0.011 && p.credits.length > 0 && (
                         <span className="block text-xs font-normal text-warning" title="The CS Portal's figure changed after it was approved">CS Portal counts {usd(p.totalUsd)} now</span>
                       )}
                     </td>
@@ -353,7 +367,7 @@ function CsTable({ people, kind, period, ended, canApprove, canPay, onApprove, o
                     <td className="px-4 py-2.5"><StatusCell p={p} /></td>
                     <td className="whitespace-nowrap px-4 py-2.5 text-right">
                       {/* Once the period has ended — or sooner for someone whose counting is stopped: nothing more is added to theirs (2026-11-13). */}
-                      {(p.state === "waiting" || p.state === "ready") && (ended || !!p.stopped) && payMinor(p) > 0 && canApprove && (
+                      {(p.state === "waiting" || p.state === "ready") && (ended || !!p.stopped) && (payMinor(p) > 0 || rupeeMinor(p) > 0) && canApprove && (
                         <div className="flex justify-end gap-2">
                           {/* Stopped, in a period still running: the CS Portal's own approvals cannot run there, so finance's is the one there is. */}
                           {/* Approve while it waits in the CS Portal too, with a reason (2026-12-04): then payroll can pull it. */}
@@ -381,10 +395,17 @@ function CsTable({ people, kind, period, ended, canApprove, canPay, onApprove, o
                       )}
                       {p.state === "approved" && !p.payout?.payrollRunNumber && (
                         <div className="flex justify-end gap-2">
-                          {canApprove && (
+                          {/* One approval for both their amounts: it goes back only while neither is paid or on a run. */}
+                          {canApprove && !p.inrPayout?.payrollRunNumber && p.inrPayout?.state !== "paid" && (
                             <Button size="sm" variant="ghost" loading={revoke.isPending} onClick={() => void takeBack(p)}><X className="h-3.5 w-3.5" /> Take back</Button>
                           )}
-                          {canPay && <Button size="sm" onClick={() => onPay(p)}><Wallet className="h-3.5 w-3.5" /> Mark paid</Button>}
+                          {canPay && p.payout && <Button size="sm" onClick={() => onPay(p)}><Wallet className="h-3.5 w-3.5" /> Mark paid</Button>}
+                        </div>
+                      )}
+                      {/* Their rupee part, paid on its own (2026-12-04) — whatever the AED part's state. */}
+                      {canPay && p.inrPayout?.state === "approved" && !p.inrPayout.payrollRunNumber && (
+                        <div className="mt-1 flex justify-end">
+                          <Button size="sm" variant="outline" onClick={() => onPay(p, "inr")}><Wallet className="h-3.5 w-3.5" /> Pay rupee part</Button>
                         </div>
                       )}
                     </td>
@@ -482,6 +503,8 @@ function CreditsBreakdown({ p, onInvoice }: { p: CsCommissionPerson; onInvoice: 
               <td className="py-1 pr-3 text-right tabular-nums">{c.fromPool ? "—" : `${c.percentage}%`}</td>
               <td className="py-1 text-right font-numeric font-medium">
                 {inCur(c.amountMinor, c.amountUsd)}<span className="block text-[11px] font-normal text-foreground-muted">{usd(c.amountUsd)}</span>
+                {/* Paid in rupees (2026-12-04): its commission in rupees, apart from the amount above. */}
+                {!!c.inrMinor && <span className="block text-[11px] font-semibold" title={c.baseInrMinor ? `${c.percentage}% of ${money(c.baseInrMinor, "INR")}` : undefined}>+ {money(c.inrMinor, "INR")}</span>}
               </td>
             </tr>
           ))}
@@ -585,7 +608,8 @@ function StatusCell({ p }: { p: CsCommissionPerson }) {
   if (p.state === "waiting") return <Badge tone="neutral">In the CS Portal</Badge>;
   if (p.state === "rejected") return <Badge tone="danger">Rejected there</Badge>;
   if (p.state === "ready") return <Badge tone="primary">Ready to approve</Badge>;
-  const o = p.payout!;
+  // Nothing but a rupee part approved: that one says where it has got.
+  const o = (p.payout ?? p.inrPayout)!;
   if (o.state === "approved") {
     return (
       <div className="space-y-0.5">
@@ -838,7 +862,7 @@ function PayDialog({ pick, kind, period, onClose, mode = "pay" }: { pick: Pick |
     if (!pick || !receipt) return;
     try {
       const input = {
-        kind, period, recipientId: pick.person.recipientId, ...payout, category: cat.value.category, subcategory: cat.value.subcategory || undefined,
+        kind, period, recipientId: pick.person.recipientId, part: pick.part ?? "main", ...payout, category: cat.value.category, subcategory: cat.value.subcategory || undefined,
         departmentId: department === NO_DEPARTMENT ? "" : department,
         receipt: { name: receipt.name, key: receipt.key, size: receipt.size, mimeType: receipt.mimeType },
       };
@@ -850,7 +874,7 @@ function PayDialog({ pick, kind, period, onClose, mode = "pay" }: { pick: Pick |
     }
   };
 
-  const o = pick?.person.payout;
+  const o = pick?.part === "inr" ? pick.person.inrPayout : pick?.person.payout;
   return (
     <Dialog open={!!pick} onOpenChange={(v) => { if (!v) close(); }}>
       <DialogContent className="max-w-lg">
@@ -858,7 +882,7 @@ function PayDialog({ pick, kind, period, onClose, mode = "pay" }: { pick: Pick |
           <DialogTitle>{mode === "record" ? "Record CS commission payment" : "Mark CS commission paid"}</DialogTitle>
           <DialogDescription>
             {mode === "record" && pick
-              ? `${pick.person.name} · ${periodName(kind, period)} — ${money(payMinor(pick.person), pick.person.currency)}${(pick.person.poolMinor ?? 0) > 0 ? `, of which ${money(pick.person.poolMinor ?? 0, pick.person.currency)} is their pool share (the pool is split first, for every member)` : ""}. Approved and paid in one step: a paid expense with the receipt, and their credits released in the CS Portal so it can't be paid twice${pick.person.currency === "INR" ? " — pay it from the Bangalore organization (INR)" : ""}.`
+              ? `${pick.person.name} · ${periodName(kind, period)} — ${money(payMinor(pick.person), pick.person.currency)}${(pick.person.poolMinor ?? 0) > 0 ? `, of which ${money(pick.person.poolMinor ?? 0, pick.person.currency)} is their pool share (the pool is split first, for every member)` : ""}. Approved and paid in one step: a paid expense with the receipt, and their credits released in the CS Portal so it can't be paid twice${pick.person.currency === "INR" ? " — pay it from the Bangalore organization (INR)" : ""}.${rupeeMinor(pick.person) > 0 ? ` Their ${money(rupeeMinor(pick.person), "INR")} from rupee payments is approved with it and paid apart, from the Bangalore books.` : ""}`
               : pick && o ? `${pick.person.name} · ${periodName(kind, period)} — ${money(o.amountMinor, o.currency)}, as approved by ${o.approvedByName}. Recorded as a paid expense with the receipt${o.currency === "INR" ? " — pay it from the Bangalore organization (INR)" : ""}.` : ""}
           </DialogDescription>
         </DialogHeader>

@@ -20,7 +20,12 @@ const payoutSchema = new Schema(
     /** Their CS Portal login's email — how payroll finds their payslip. */
     email: { type: String, default: "" },
     location: { type: String, enum: ["dubai", "bangalore"], default: "dubai" },
-    /** AED, or INR for a Bangalore team's CS. */
+    /**
+     * "inr": the rupee part of somebody paid in AED (2026-12-04) — what of their commission came from rupee payments,
+     * in INR, with its own key (`…:inr`), paid apart from the rest. "main": everything else, as before.
+     */
+    part: { type: String, enum: ["main", "inr"], default: "main" },
+    /** AED, or INR for a Bangalore team's CS — and for a rupee part. */
     currency: { type: String, default: "AED" },
     /** What the manager approved, in `currency` — the CS Portal's USD at its fixed rate then, frozen. */
     amountMinor: { type: Number, required: true, min: 0 },

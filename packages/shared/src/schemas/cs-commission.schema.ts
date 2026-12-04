@@ -51,8 +51,21 @@ export type ApproveCsCommissionInput = z.infer<typeof approveCsCommissionSchema>
 export const revokeCsCommissionSchema = z.object(who).superRefine(periodFits);
 export type RevokeCsCommissionInput = z.infer<typeof revokeCsCommissionSchema>;
 
+/**
+ * What was paid in rupees is paid in rupees (the user, 2026-12-04: "the CS INR payment commission will be INR also"):
+ * the CS Portal says, on each credit, what of it came from rupees — that part is the level's % of the rupees, kept in
+ * INR whoever earns it. Someone paid in AED then has two amounts for a period, never added together: "main" (AED) and
+ * "inr". They are approved together — it is one release in the CS Portal — and paid apart, each by an organization in
+ * its currency. Someone paid in INR already (a Bangalore team) has one amount as before: the rupees as they were, and
+ * the rest at the fixed rate.
+ */
+export const CS_COMMISSION_PARTS = ["main", "inr"] as const;
+export type CsCommissionPart = (typeof CS_COMMISSION_PARTS)[number];
+
 const payFields = {
   ...who,
+  /** Which amount of theirs is paid: the usual one, or their rupee part (2026-12-04). */
+  part: z.enum(CS_COMMISSION_PARTS).optional().default("main"),
   /** The day the money went. */
   paidOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Enter the date it was paid"),
   paymentMethod: expensePaymentMethodSchema,
@@ -185,6 +198,10 @@ export interface CsCommissionPoolCredit {
   fundingId?: string;
   invoice?: { id: string; number: string; orgId: string } | null;
   meeting?: CsCommissionMeeting | null;
+  /** Its rupee part, paise (2026-12-04) — only for someone not paid in rupees; `amountMinor` is then the rest. */
+  inrMinor?: number;
+  /** The rupees it is a % of, paise. */
+  baseInrMinor?: number;
 }
 
 /**
@@ -243,6 +260,10 @@ export interface CsCommissionCredit {
   fromPool?: boolean;
   /** Absent from an older CS Portal or API. */
   meeting?: CsCommissionMeeting | null;
+  /** Its rupee part, paise (2026-12-04) — only for someone not paid in rupees; `amountMinor` is then the rest. */
+  inrMinor?: number;
+  /** The rupees it is a % of, paise — whoever earns it. */
+  baseInrMinor?: number;
 }
 
 export interface CsCommissionStage { status: string; by: string; at: string | null }
@@ -300,6 +321,10 @@ export interface CsCommissionPerson {
   };
   state: CsCommissionState;
   payout: CsCommissionPayoutView | null;
+  /** Their rupee part (2026-12-04), paise — for someone paid in AED: own credits, their pools' share, and its payout. */
+  inrMinor?: number;
+  poolInrMinor?: number;
+  inrPayout?: CsCommissionPayoutView | null;
   /** Counting stopped for them (2026-11-13): since when, by whom, why — null while they are counted. */
   stopped?: { at: string; by: string; reason: string } | null;
   /** The period's additions and deductions, their net, and what approving it now would pay: amountMinor + the net. */

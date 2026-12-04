@@ -4,7 +4,7 @@ import {
   type AddCsCommissionAdjustmentInput, type CsCommissionAdjustment, type RemoveCsCommissionAdjustmentInput, type ResumeCsCommissionInput, type StopCsCommissionInput,
   type ApproveCsCommissionInput, type CsCommissionKind, type CsCommissionMeeting, type CsCommissionPayoutView, type CsCommissionPerson, type CsCommissionPeriod,
   type CsCommissionState, type PayCsCommissionInput, type RecordCsCommissionPaymentInput, type RevokeCsCommissionInput,
-  type CsCommissionPool, type CsCommissionPoolShare, type SplitCsCommissionPoolInput,
+  type CsCommissionPool, type CsCommissionPoolShare, type SplitCsCommissionPoolInput, type CsCommissionPart,
 } from "@delta/shared";
 import { AppError } from "../../lib/http";
 import {
@@ -37,6 +37,25 @@ const keyOf = (kind: string, period: string, recipientId: string) => `${kind}:${
 const currencyOf = (location: string): "AED" | "INR" => (location === "bangalore" ? "INR" : "AED");
 /** USD at the CS Portal's fixed rate, in the CS's currency's minor units. */
 const minorOf = (usd: number, currency: string) => Math.round((Number(usd) || 0) * (currency === "INR" ? CS_INR_PER_USD : CS_AED_PER_USD) * 100);
+/** Their rupee part's own payout (2026-12-04): the same period and person, apart. */
+const inrKeyOf = (key: string) => `${key}:inr`;
+const keyOfPart = (key: string, part: CsCommissionPart | undefined) => (part === "inr" ? inrKeyOf(key) : key);
+/**
+ * An amount with what of it came from rupee payments (2026-12-04, see cs-commission.schema.ts): `inr` rupees standing
+ * for `inrUsd` of its dollars. Somebody paid in rupees: one figure — those rupees as they are, the rest at the fixed
+ * rate. Somebody paid in AED: the rest in AED (`minor`), and the rupees apart (`inrMinor`), never added.
+ */
+function splitOf(usd: number, inr: number | undefined, inrUsd: number | undefined, currency: string): { minor: number; inrMinor: number } {
+  const whole = Number(usd) || 0, rupees = Math.round((Number(inr) || 0) * 100), stands = Number(inrUsd) || 0;
+  if (!rupees && !stands) return { minor: minorOf(whole, currency), inrMinor: 0 };
+  return currency === "INR" ? { minor: minorOf(whole - stands, "INR") + rupees, inrMinor: 0 } : { minor: minorOf(whole - stands, currency), inrMinor: rupees };
+}
+/** A line's rupee fields for the page — none when it has no rupee part. */
+const rupeeLine = (c: { base_inr?: number; amount_inr?: number; inr_usd?: number }, currency: string) => {
+  const inrMinor = splitOf(0, c.amount_inr, c.inr_usd, currency).inrMinor;
+  const baseInrMinor = Math.round((Number(c.base_inr) || 0) * 100);
+  return { ...(inrMinor ? { inrMinor } : {}), ...(baseInrMinor ? { baseInrMinor } : {}) };
+};
 /** A period's last month: YYYY-MM, or a quarter's third month. */
 export const lastMonthOf = (kind: CsCommissionKind, period: string) => {
   if (kind === "bonus") return period;
@@ -87,7 +106,9 @@ export async function csCommissionPeriod(orgId: string, userId: string, permissi
     fromPortal(() => portalCsCommission(kind, period)),
     CsCommissionPayout.find({ kind, period }).lean<any[]>(),
   ]);
-  const byRecipient = new Map(payouts.map((p) => [String(p.recipientId), p]));
+  const byRecipient = new Map(payouts.filter((p) => p.part !== "inr").map((p) => [String(p.recipientId), p]));
+  // Their rupee part's payout, apart (2026-12-04).
+  const inrByRecipient = new Map(payouts.filter((p) => p.part === "inr").map((p) => [String(p.recipientId), p]));
   const orgIds = [...new Set(payouts.map((p) => String(p.organizationId)))];
   const expenseIds = payouts.map((p) => p.expenseId).filter(Boolean);
   const [orgs, expenses] = await Promise.all([
@@ -159,7 +180,7 @@ export async function csCommissionPeriod(orgId: string, userId: string, permissi
         .map((m) => ({ name: m.name, shareUsd: m.share_usd ?? 0, shareMinor: minorOf(m.share_usd ?? 0, currency) })),
       credits: g.credits.map((c) => ({
         id: c.id, date: c.date, student: c.student, method: c.method, level: c.level, position: c.position, percentage: c.percentage,
-        amountUsd: c.amount_usd, amountMinor: minorOf(c.amount_usd, currency), heldBy: c.held_by,
+        amountUsd: c.amount_usd, amountMinor: splitOf(c.amount_usd, c.amount_inr, c.inr_usd, currency).minor, heldBy: c.held_by, ...rupeeLine(c, currency),
         baseUsd: c.base_usd, baseMinor: minorOf(c.base_usd, currency), txnId: c.txn_id, initiator: c.initiator, fundingId: c.funding_id ?? "",
         invoice: invoiceOf({ fundingId: c.funding_id ?? "", student: c.student, baseUsd: c.base_usd }),
         meeting: meetingView(c.meeting, currency),
@@ -168,15 +189,21 @@ export async function csCommissionPeriod(orgId: string, userId: string, permissi
     // Additions and deductions (2026-11-13), in their own currency: what approving the period now would pay.
     const adjustments = adjustmentsOf(p.adjustments);
     const adjustmentMinor = csAdjustmentNetMinor(adjustments, currency);
+    // What came from rupee payments, apart for somebody paid in AED (2026-12-04) — their own, then with their pools'.
+    const own = splitOf(p.total_usd, p.total_inr, p.total_inr_usd, currency);
+    const withPool = splitOf(p.total_usd + (p.pool_usd ?? 0), (p.total_inr ?? 0) + (p.pool_inr ?? 0), (p.total_inr_usd ?? 0) + (p.pool_inr_usd ?? 0), currency);
+    const inrPayout = inrByRecipient.get(p.recipient_id) ?? null;
     return {
-      stopped: p.stopped ?? null, adjustments, adjustmentMinor, payableMinor: Math.max(0, minorOf(p.total_usd, currency) + adjustmentMinor),
+      stopped: p.stopped ?? null, adjustments, adjustmentMinor, payableMinor: Math.max(0, own.minor + adjustmentMinor),
       recipientId: p.recipient_id, name: p.name, email: p.email, location: p.location, currency, totalUsd: p.total_usd,
-      amountMinor: minorOf(p.total_usd, currency),
+      amountMinor: own.minor,
+      ...(own.inrMinor || withPool.inrMinor || inrPayout ? { inrMinor: own.inrMinor, poolInrMinor: withPool.inrMinor - own.inrMinor, inrPayout: inrPayout ? view(inrPayout) : null } : {}),
       // Converted with their own credits as one sum, so the two together never come out a fils off the whole.
-      poolUsd: p.pool_usd ?? 0, poolMinor: minorOf(p.total_usd + (p.pool_usd ?? 0), currency) - minorOf(p.total_usd, currency), pool,
+      poolUsd: p.pool_usd ?? 0, poolMinor: withPool.minor - own.minor, pool,
       credits: p.credits.map((c) => ({
         id: c.id, date: c.date, student: c.student, method: c.method, level: c.level, position: c.position, percentage: c.percentage,
-        baseUsd: c.base_usd, amountUsd: c.amount_usd, baseMinor: minorOf(c.base_usd, currency), amountMinor: minorOf(c.amount_usd, currency),
+        baseUsd: c.base_usd, amountUsd: c.amount_usd, baseMinor: minorOf(c.base_usd, currency), amountMinor: splitOf(c.amount_usd, c.amount_inr, c.inr_usd, currency).minor,
+        ...rupeeLine(c, currency),
         status: c.status, txnId: c.txn_id, initiator: c.initiator, fundingId: c.funding_id ?? "",
         invoice: c.from_pool ? null : invoiceOf({ fundingId: c.funding_id ?? "", student: c.student, baseUsd: c.base_usd }),
         meeting: meetingView(c.meeting, currency),
@@ -187,7 +214,8 @@ export async function csCommissionPeriod(orgId: string, userId: string, permissi
         releasedAt: p.approval.released_at, releasedBy: p.approval.released_by, byFinance: p.approval.by_finance,
         ...(p.approval.finance_override ? { override: true, overrideReason: p.approval.override_reason ?? "" } : {}),
       },
-      state: stateOf(p, payout),
+      // Only a rupee part approved (nothing else of theirs to pay): approved all the same.
+      state: stateOf(p, payout ?? inrPayout),
       payout: payout ? view(payout) : null,
     };
   });
@@ -195,11 +223,13 @@ export async function csCommissionPeriod(orgId: string, userId: string, permissi
   for (const p of payouts) {
     if (people.some((x) => x.recipientId === String(p.recipientId))) continue;
     const empty = { status: "", by: "", at: null };
+    const main = byRecipient.get(String(p.recipientId)) ?? null, inr = inrByRecipient.get(String(p.recipientId)) ?? null;
     people.push({
-      recipientId: String(p.recipientId), name: p.personName ?? "", email: p.email ?? "", location: p.location ?? "dubai", currency: p.currency === "INR" ? "INR" : "AED",
+      recipientId: String(p.recipientId), name: p.personName ?? "", email: p.email ?? "", location: p.location ?? "dubai", currency: currencyOf(p.location ?? "dubai"),
       totalUsd: 0, amountMinor: 0, credits: [], poolUsd: 0, poolMinor: 0, pool: [],
       approval: { overall: "", broker: empty, academic: empty, finance: empty, releasedAt: null, releasedBy: "", byFinance: false },
-      state: p.state, payout: view(p),
+      state: (main ?? p).state, payout: main ? view(main) : null,
+      ...(inr ? { inrMinor: 0, poolInrMinor: 0, inrPayout: view(inr) } : {}),
     });
   }
 
@@ -211,6 +241,15 @@ export async function csCommissionPeriod(orgId: string, userId: string, permissi
     if (p.payout?.state === "approved") t.approvedMinor += p.payout.amountMinor;
     if (p.payout?.state === "paid") t.paidMinor += p.payout.amountMinor;
     totals.set(p.currency, t);
+    // Their rupee part counts with the rupees (2026-12-04).
+    const rupees = (p.inrMinor ?? 0) + (p.poolInrMinor ?? 0);
+    if (rupees || p.inrPayout) {
+      const r = totals.get("INR") ?? { currency: "INR", amountMinor: 0, approvedMinor: 0, paidMinor: 0 };
+      r.amountMinor += rupees;
+      if (p.inrPayout?.state === "approved") r.approvedMinor += p.inrPayout.amountMinor;
+      if (p.inrPayout?.state === "paid") r.paidMinor += p.inrPayout.amountMinor;
+      totals.set("INR", r);
+    }
   }
   const pools: CsCommissionPool[] = (portal.pools ?? []).map((g) => {
     const currency = currencyOf(g.members[0]?.location ?? "dubai");
@@ -236,7 +275,7 @@ export async function csCommissionPeriod(orgId: string, userId: string, permissi
 export async function approveCsCommission(orgId: string, userId: string, isSuperAdmin: boolean, input: ApproveCsCommissionInput, early?: { reason: string }) {
   if (!isSuperAdmin && !(await isManager(orgId, userId))) throw new AppError("FORBIDDEN", "Only somebody tagged Manager approves commission");
   const key = keyOf(input.kind, input.period, input.recipientId);
-  if (await CsCommissionPayout.exists({ key })) throw new AppError("CONFLICT", "It is already approved here");
+  if (await CsCommissionPayout.exists({ key: { $in: [key, inrKeyOf(key)] } })) throw new AppError("CONFLICT", "It is already approved here");
   const by = await userName(userId);
   const ask = (e?: { reason: string }) => approvePortalCsCommission(input.kind, input.period, input.recipientId, by || "Finance", e);
   const done = await fromPortal(async () => {
@@ -260,29 +299,42 @@ export async function approveCsCommission(orgId: string, userId: string, isSuper
   // What is frozen and paid (2026-11-13): the commission plus the period's additions, less its deductions — as the
   // CS Portal has them at this release.
   const adjustments = adjustmentsOf(done.adjustments).filter((a) => a.currency.toUpperCase() === currency);
-  const baseMinor = minorOf(done.total_usd, currency);
+  // What came from rupee payments is frozen apart, in rupees, for somebody paid in AED (2026-12-04).
+  const split = splitOf(done.total_usd, done.total_inr, done.total_inr_usd, currency);
+  const baseMinor = split.minor;
   const amountMinor = baseMinor + csAdjustmentNetMinor(adjustments, currency);
-  if (!(amountMinor > 0)) {
+  const inrUsd = split.inrMinor ? Number(done.total_inr_usd) || 0 : 0;
+  if (amountMinor < 0 || !(amountMinor > 0 || split.inrMinor > 0)) {
     // Released there a moment ago, and nothing to pay here: put it back, so it is not left released and unpaid.
     if (!done.already) await unapprovePortalCsCommission(input.kind, input.period, input.recipientId, by || "Finance").catch(() => undefined);
     throw new AppError("CONFLICT", adjustments.length && baseMinor > 0
       ? `Nothing is payable to ${done.name || "them"} for ${periodLabel(input.kind, input.period)}: the deductions come to the whole commission or more.`
       : `Nothing is payable to ${done.name || "them"} for ${periodLabel(input.kind, input.period)}.`);
   }
+  const common = {
+    organizationId: new Types.ObjectId(orgId), kind: input.kind, period: input.period, lastMonth: lastMonthOf(input.kind, input.period),
+    recipientId: input.recipientId, personName: done.name, email: done.email, location: done.location, creditIds: done.credit_ids, state: "approved" as const,
+    approvedById: new Types.ObjectId(userId), approvedByName: by, approvedAt: new Date(), approvalNote: input.note || input.reason || "",
+    beforePortal: done.finance_override === true,
+  };
+  const made: string[] = [];
   try {
-    await CsCommissionPayout.create({
-      key, organizationId: new Types.ObjectId(orgId), kind: input.kind, period: input.period, lastMonth: lastMonthOf(input.kind, input.period),
-      recipientId: input.recipientId, personName: done.name, email: done.email, location: done.location, currency,
-      amountMinor, amountUsd: done.total_usd, creditIds: done.credit_ids, state: "approved",
-      ...(adjustments.length ? { baseMinor, adjustments } : {}),
-      approvedById: new Types.ObjectId(userId), approvedByName: by, approvedAt: new Date(), approvalNote: input.note || input.reason || "",
-      beforePortal: done.finance_override === true,
-    });
+    // Nothing but rupees to pay them (and no addition): only the rupee part is made.
+    if (amountMinor > 0) {
+      await CsCommissionPayout.create({ ...common, key, part: "main", currency, amountMinor, amountUsd: Math.max(0, done.total_usd - inrUsd), ...(adjustments.length ? { baseMinor, adjustments } : {}) });
+      made.push(key);
+    }
+    if (split.inrMinor > 0) {
+      await CsCommissionPayout.create({ ...common, key: inrKeyOf(key), part: "inr", currency: "INR", amountMinor: split.inrMinor, amountUsd: inrUsd });
+      made.push(inrKeyOf(key));
+    }
   } catch (err) {
+    // Both or neither: one made a moment ago goes again.
+    if (made.length) await CsCommissionPayout.deleteMany({ key: { $in: made }, state: "approved", payrollRunId: null }).catch(() => undefined);
     if ((err as { code?: number }).code === 11000) throw new AppError("CONFLICT", "It is already approved here");
     throw err;
   }
-  return { approved: true, alreadyReleased: done.already };
+  return { approved: true, alreadyReleased: done.already, ...(split.inrMinor > 0 ? { inrMinor: split.inrMinor } : {}) };
 }
 
 /**
@@ -319,9 +371,15 @@ export async function csCommissionInvoice(id: string) {
 export async function revokeCsCommission(orgId: string, userId: string, isSuperAdmin: boolean, input: RevokeCsCommissionInput) {
   if (!isSuperAdmin && !(await isManager(orgId, userId))) throw new AppError("FORBIDDEN", "Only somebody tagged Manager approves commission");
   const key = keyOf(input.kind, input.period, input.recipientId);
-  const payout = await CsCommissionPayout.findOne({ key }).select("state payrollRunId payrollRunNumber").lean<any>();
-  if (!payout || payout.state !== "approved") throw new AppError("CONFLICT", "It is not waiting to be paid — paid already, or not approved");
-  if (payout.payrollRunId) throw new AppError("CONFLICT", `It is on payroll ${payout.payrollRunNumber} — take it off the run first`);
+  // The approval is one release in the CS Portal for both their amounts (2026-12-04): it goes back only while neither
+  // is paid or on a payroll run.
+  const keys = [key, inrKeyOf(key)];
+  const mine = await CsCommissionPayout.find({ key: { $in: keys } }).select("state part payrollRunId payrollRunNumber").lean<any[]>();
+  if (!mine.length || mine.every((p) => p.state !== "approved")) throw new AppError("CONFLICT", "It is not waiting to be paid — paid already, or not approved");
+  const paid = mine.find((p) => p.state !== "approved");
+  if (paid) throw new AppError("CONFLICT", `Their ${paid.part === "inr" ? "rupee part" : "AED part"} is paid already — the approval can't be taken back.`);
+  const onRun = mine.find((p) => p.payrollRunId);
+  if (onRun) throw new AppError("CONFLICT", `It is on payroll ${onRun.payrollRunNumber} — take it off the run first`);
   try {
     await unapprovePortalCsCommission(input.kind, input.period, input.recipientId, (await userName(userId)) || "Finance");
   } catch (err) {
@@ -330,7 +388,7 @@ export async function revokeCsCommission(orgId: string, userId: string, isSuperA
       throw err instanceof CsCommissionRefusedError ? new AppError("CONFLICT", err.message) : new AppError("UNAVAILABLE", (err as Error).message);
     }
   }
-  const r = await CsCommissionPayout.deleteOne({ key, state: "approved", payrollRunId: null });
+  const r = await CsCommissionPayout.deleteMany({ key: { $in: keys }, state: "approved", payrollRunId: null });
   if (!r.deletedCount) throw new AppError("CONFLICT", "It is not waiting to be paid — paid already, or not approved");
   return { revoked: true };
 }
@@ -361,13 +419,14 @@ export async function resumeCsCommission(orgId: string, userId: string, isSuperA
 export async function addCsCommissionAdjustment(orgId: string, userId: string, isSuperAdmin: boolean, input: AddCsCommissionAdjustmentInput) {
   await mustBeManager(orgId, userId, isSuperAdmin, "adds to or deducts from a commission");
   const key = keyOf(input.kind, input.period, input.recipientId);
-  if (await CsCommissionPayout.exists({ key })) throw new AppError("CONFLICT", "It is approved already — take the approval back first");
+  if (await CsCommissionPayout.exists({ key: { $in: [key, inrKeyOf(key)] } })) throw new AppError("CONFLICT", "It is approved already — take the approval back first");
   const portal = await fromPortal(() => portalCsCommission(input.kind, input.period));
   const person = portal.people.find((p) => p.recipient_id === input.recipientId);
   if (!person) throw new AppError("NOT_FOUND", `They have no commission for ${periodLabel(input.kind, input.period)}`);
   const currency = currencyOf(person.location);
   if (input.type === "deduction") {
-    const left = minorOf(person.total_usd, currency) + csAdjustmentNetMinor(adjustmentsOf(person.adjustments), currency);
+    // Of what is paid in their own currency: a rupee part is apart, and no deduction comes off it.
+    const left = splitOf(person.total_usd, person.total_inr, person.total_inr_usd, currency).minor + csAdjustmentNetMinor(adjustmentsOf(person.adjustments), currency);
     if (input.amountMinor > left) {
       throw new AppError("VALIDATION_ERROR", `A deduction can't be more than what there is to pay — ${moneyOf(Math.max(0, left), currency)} for ${periodLabel(input.kind, input.period)}.`);
     }
@@ -383,7 +442,7 @@ export async function addCsCommissionAdjustment(orgId: string, userId: string, i
 export async function removeCsCommissionAdjustment(orgId: string, userId: string, isSuperAdmin: boolean, input: RemoveCsCommissionAdjustmentInput) {
   await mustBeManager(orgId, userId, isSuperAdmin, "adds to or deducts from a commission");
   const key = keyOf(input.kind, input.period, input.recipientId);
-  if (await CsCommissionPayout.exists({ key })) throw new AppError("CONFLICT", "It is approved already — take the approval back first");
+  if (await CsCommissionPayout.exists({ key: { $in: [key, inrKeyOf(key)] } })) throw new AppError("CONFLICT", "It is approved already — take the approval back first");
   const portal = await fromPortal(() => portalCsCommission(input.kind, input.period));
   const person = portal.people.find((p) => p.recipient_id === input.recipientId);
   const mine = adjustmentsOf(person?.adjustments);
@@ -391,7 +450,7 @@ export async function removeCsCommissionAdjustment(orgId: string, userId: string
   if (!person || !target) throw new AppError("NOT_FOUND", "That addition or deduction is not on this period");
   const currency = currencyOf(person.location);
   if (target.type === "addition") {
-    const left = minorOf(person.total_usd, currency) + csAdjustmentNetMinor(mine.filter((a) => a.id !== input.id), currency);
+    const left = splitOf(person.total_usd, person.total_inr, person.total_inr_usd, currency).minor + csAdjustmentNetMinor(mine.filter((a) => a.id !== input.id), currency);
     if (left < 0) throw new AppError("VALIDATION_ERROR", "Take the deductions off first — without this addition they would come to more than the commission.");
   }
   return fromPortal(async () => removePortalCsAdjustment(input.id, (await userName(userId)) || "Finance"));
@@ -409,11 +468,13 @@ export async function recordCsCommissionPayment(orgId: string, userId: string, i
     throw new AppError("FORBIDDEN", "Only somebody tagged Manager records a payment here — it approves the commission too. Ask a manager to approve it, then mark it paid.");
   }
   const key = keyOf(input.kind, input.period, input.recipientId);
-  const existing = await CsCommissionPayout.findOne({ key }).select("state payrollRunNumber").lean<any>();
+  const both = await CsCommissionPayout.find({ key: { $in: [key, inrKeyOf(key)] } }).select("key state payrollRunNumber").lean<any[]>();
+  const existing = both.find((p) => p.key === keyOfPart(key, input.part)) ?? null;
   if (existing?.state === "paid") throw new AppError("CONFLICT", "It is paid already");
   const { reason, ...pay } = input;
   let approvedHere = false;
-  if (!existing) {
+  // Not approved at all yet: approved here, both their amounts — the one asked for is then paid, the other waits.
+  if (!both.length) {
     await approveCsCommission(orgId, userId, isSuperAdmin, { kind: input.kind, period: input.period, recipientId: input.recipientId, note: reason, reason: "" },
       { reason: reason || "" });
     approvedHere = true;
@@ -436,7 +497,7 @@ export async function uploadReceipt(orgId: string, file: ParsedFile) {
  * receipt attached — by an organization in the CS's currency. Claimed first, so two people paying at once make one.
  */
 export async function payCsCommission(orgId: string, userId: string, input: PayCsCommissionInput) {
-  const key = keyOf(input.kind, input.period, input.recipientId);
+  const key = keyOfPart(keyOf(input.kind, input.period, input.recipientId), input.part);
   const existing = await CsCommissionPayout.findOne({ key }).select("state currency payrollRunId payrollRunNumber").lean<any>();
   if (existing?.payrollRunId) throw new AppError("CONFLICT", `It is paid through payroll ${existing.payrollRunNumber} — not here`);
   if (existing) {
@@ -473,7 +534,7 @@ export async function payCsCommission(orgId: string, userId: string, input: PayC
       categoryName: resolveCategoryName(cat.category, cat.categoryName, ""),
       subcategory: cat.subcategory,
       subcategoryName: cat.subcategoryName,
-      description: `CS commission — ${claimed.personName} (${label})`,
+      description: `CS commission — ${claimed.personName} (${label})${claimed.part === "inr" ? " — rupee payments" : ""}`,
       expenseDate: new Date(`${input.paidOn}T00:00:00.000Z`),
       amountMinor: netMinor, taxPct: 0, taxInclusive: false, taxMinor, totalMinor,
       currency: claimed.currency || "AED",

@@ -287,6 +287,15 @@ async function main() {
   check("Pull CS commission: AED 367 for her bonus month, named for it; the quarter to come left", csPulled.pulled === 1
     && csAdj?.amountMinor === 367_00 && /^CS commission — Bonus, /.test(csAdj.label), `${csPulled.message} | ${csAdj?.label}`);
   check("…pulled again: nothing more", (await adjustments.pullCsCommission(orgId, runId, actor)).pulled === 0);
+  // Her rupee part (2026-12-04): its own payout in INR — never on an AED payslip, and said so; left for Bangalore's books.
+  await CsCommissionPayout.create({ key: `bonus:${seed.month}:cs-aisha:inr`, part: "inr", organizationId: org._id, kind: "bonus", period: seed.month, lastMonth: seed.month,
+    recipientId: "cs-aisha", personName: "Aisha", email: "e2e001@e2e.local", location: "dubai", currency: "INR", amountMinor: 2_000_00, amountUsd: 20, creditIds: ["c1"],
+    state: "approved", approvedById: new Types.ObjectId(actor.userId), approvedByName: "Mona Manager", approvedAt: new Date() });
+  const rupeePull = await adjustments.pullCsCommission(orgId, runId, actor);
+  const rupeePart = await CsCommissionPayout.findOne({ key: `bonus:${seed.month}:cs-aisha:inr` }).lean();
+  check("a rupee part is not put on an AED payslip: named as left out, still on no run", rupeePull.pulled === 0 && /Aisha \(Bonus, .*, rupee part\)/.test(rupeePull.message)
+    && !rupeePart?.payrollRunId && !(await payroll.getRun(orgId, runId)).adjustments.some((x) => x.amountMinor === 2_000_00), rupeePull.message);
+  await CsCommissionPayout.deleteOne({ key: `bonus:${seed.month}:cs-aisha:inr` });
   const csMine = await CsCommissionPayout.findOne({ key: `bonus:${seed.month}:cs-aisha` }).lean();
   check("…on this run, still approved", csMine?.state === "approved" && csMine.payrollRunNumber === (await payroll.getRun(orgId, runId)).runNumber
     && !(await CsCommissionPayout.findOne({ key: "deposit:2099-Q1:cs-aisha" }).lean())?.payrollRunId);

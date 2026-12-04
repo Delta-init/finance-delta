@@ -411,12 +411,21 @@ export interface PortalCsCommissionPerson {
   email: string;
   location: "dubai" | "bangalore";
   total_usd: number;
+  /**
+   * Of total_usd, what came from rupee payments (2026-12-04) — from a CS Portal that knows: in rupees, and the dollars
+   * that stands for. The same of their pools' share, of each credit (amount_inr, inr_usd; base_inr the rupees it is on).
+   */
+  total_inr?: number;
+  total_inr_usd?: number;
+  pool_inr?: number;
+  pool_inr_usd?: number;
   /** Their share of the pools not split yet — from a CS Portal that knows (2026-11-07). */
   pool_usd?: number;
   pool?: PortalCsPoolShare[];
   credits: Array<{
     id: string; date: string; student: string; method: string; level: number; position: string; percentage: number;
     base_usd: number; amount_usd: number; status: string; txn_id: string; initiator: string;
+    base_inr?: number; amount_inr?: number; inr_usd?: number;
     /** The funding request it came from (2026-11-07) — from a CS Portal that sends it. */
     funding_id?: string;
     /** A share of a split Senior/Junior pool (2026-11-07). */
@@ -446,7 +455,7 @@ export interface PortalCsPoolShare {
   group_id: string; group_name: string; method: string; total_usd: number; share_usd: number;
   /** share_usd: each member's own share, from a CS Portal that pays it so (2026-11-07). */
   members: Array<{ id: string; name: string; share_usd?: number }>;
-  credits: Array<{ id: string; date: string; student: string; method: string; level: number; position: string; percentage: number; base_usd: number; amount_usd: number; held_by: string; txn_id: string; initiator: string; funding_id: string; meeting?: PortalCsMeeting | null }>;
+  credits: Array<{ id: string; date: string; student: string; method: string; level: number; position: string; percentage: number; base_usd: number; amount_usd: number; held_by: string; txn_id: string; initiator: string; funding_id: string; meeting?: PortalCsMeeting | null; base_inr?: number; amount_inr?: number; inr_usd?: number }>;
 }
 export interface PortalCsPool {
   group_id: string; group_name: string; method: string; total_usd: number; share_usd: number;
@@ -454,6 +463,9 @@ export interface PortalCsPool {
 }
 export interface PortalCsCommissionApproval {
   already: boolean; total_usd: number; credit_ids: string[]; name: string; email: string; location: "dubai" | "bangalore";
+  /** Of total_usd, what came from rupee payments: in rupees, and the dollars that stands for (2026-12-04). */
+  total_inr?: number;
+  total_inr_usd?: number;
   /** Released before the CS Portal's broker admin and academic head (2026-11-06). */
   finance_override?: boolean;
   /** The period's additions and deductions at the release, and whether their counting is stopped (2026-11-13). */

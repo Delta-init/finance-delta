@@ -658,12 +658,13 @@ async function stageCsCommission(orgId: string, run: PayrollRunDoc, actor: { use
     const line = employee ? run.lines.find((l) => l.hrmsEmployeeId === employee.hrmsEmployeeId) : undefined;
     const lineCurrency = (line?.currency || run.currency || "AED").toUpperCase();
     if (!line || lineCurrency !== String(p.currency || "AED").toUpperCase()) {
-      missed.push(`${p.personName} (${periodLabel(p.kind, p.period)})`);
+      missed.push(`${p.personName} (${periodLabel(p.kind, p.period)}${p.part === "inr" ? ", rupee part" : ""})`);
       continue;
     }
     if (p.amountMinor <= 0) continue;
     const externalId = makeExternalId(run.runNumber, String(line._id), nextSeq(run, String(line._id)));
-    const label = `CS commission — ${periodLabel(p.kind, p.period)}`;
+    // Their rupee part (2026-12-04) is its own payout in INR: on a rupee payslip only, like any other — said on its line.
+    const label = `CS commission — ${periodLabel(p.kind, p.period)}${p.part === "inr" ? " (rupee payments)" : ""}`;
     run.adjustments.push({
       externalId, hrmsEmployeeId: line.hrmsEmployeeId, lineId: line._id, kind: "addition", source: "cs_commission", label, amountMinor: p.amountMinor,
       notes: `Approved by ${p.approvedByName || "a manager"}`.slice(0, 500), commissionRecordIds: [], crmPayoutIds: [], csPayoutIds: [p._id],

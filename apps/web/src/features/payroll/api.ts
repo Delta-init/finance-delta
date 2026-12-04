@@ -127,13 +127,28 @@ export function useUndoPull(runId: string) {
 
 /**
  * Refresh from HRMS (2026-12-04): each payslip's earnings and deductions as HRMS has them now. A payslip changed in
- * HRMS after the import kept its old lines here while its net pay moved. Nobody's pay changes.
+ * HRMS after the import kept its old lines here while its net pay moved. Nobody's pay changes — except, before
+ * approval, a salary slab worked out on a payslip HR has since changed, which is worked out again (2026-12-04).
  */
 export function useRefreshLines(runId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: () => api.post<{ changed: number; netDiffers: string[]; message: string }>(`payroll/runs/${runId}/lines/refresh`, {}),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: [...KEY, "runs", runId] }),
+    mutationFn: () => api.post<{ changed: number; netDiffers: string[]; slabsOutOfStep?: number; slabsRedone?: number; message: string }>(`payroll/runs/${runId}/lines/refresh`, {}),
+    // A slab worked out again before approval changes pay, and may have half-happened on a failure: read the run again.
+    onSettled: () => void qc.invalidateQueries({ queryKey: [...KEY, "runs", runId] }),
+  });
+}
+
+/**
+ * Correct slab (2026-12-04): a salary slab worked out on a payslip HR has since changed, put right — these people, or
+ * everybody out of step. Before approval the item is worked out again; after it the difference goes on as a correction.
+ */
+export function useCorrectSlabs(runId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (lineIds?: string[]) =>
+      api.post<{ corrected: number; held: string[]; message: string }>(`payroll/runs/${runId}/slabs/correct`, lineIds?.length ? { lineIds } : {}),
+    onSettled: () => void qc.invalidateQueries({ queryKey: [...KEY, "runs", runId] }),
   });
 }
 

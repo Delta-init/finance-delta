@@ -552,6 +552,21 @@ export async function getRun(orgId: string, id: string) {
       afterApproval: !!(a as { afterApproval?: boolean }).afterApproval,
       createdAt: (a as { createdAt?: Date }).createdAt ? new Date((a as { createdAt: Date }).createdAt).toISOString() : null,
     })),
+    /**
+     * Salary slab items no longer matching the payslip as HR has it now (2026-12-04), as last worked out on a refresh.
+     * `heldMinor` is set when correcting would take somebody below what they have been paid: next month's payroll.
+     */
+    slabChecks: (run.slabChecks ?? []).flatMap((c) => {
+      const line = run.lines.find((l) => String(l._id) === String(c.lineId));
+      if (!line) return [];
+      const held = c.gapMinor < 0 && line.amountPaidMinor > 0 && line.payableMinor + c.gapMinor < line.amountPaidMinor;
+      return [{
+        lineId: String(c.lineId), name: line.name, employeeCode: line.employeeCode, currency: currencyOf(line.currency, run.currency),
+        label: c.label, slabMinor: c.slabMinor, monthlyMinor: c.monthlyMinor, paidThenMinor: c.paidThenMinor ?? null, paidNowMinor: c.paidNowMinor,
+        onRunMinor: c.onRunMinor, shouldBeMinor: c.shouldBeMinor, gapMinor: c.gapMinor, heldMinor: held ? -c.gapMinor : 0,
+        checkedAt: c.checkedAt ? new Date(c.checkedAt as Date).toISOString() : null,
+      }];
+    }),
     payments: run.payments.map((p) => ({
       paymentId: p.paymentId,
       method: p.method,

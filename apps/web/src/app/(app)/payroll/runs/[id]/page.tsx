@@ -15,7 +15,7 @@ import { MoneyDisplay } from "@/components/ui/money";
 import {
   usePayrollRun, useAddAdjustments, usePullCommissions, usePullCsCommission, usePullSlabSalaries, useRemoveAdjustment,
   useApproveRun, useUnapproveRun, useReturnRun, usePayRun, useRetrySync, useReversePayment, useHoldLine,
-  useRemoveManualLine, useDeleteManualRun, useUndoPull, useRefreshLines, type PullKind,
+  useRemoveManualLine, useDeleteManualRun, useUndoPull, useRefreshLines, useCorrectSlabs, type PullKind,
 } from "@/features/payroll/api";
 import { ConfirmDialog, ImportPayrollDialog, LineDialog, manualParts } from "@/features/payroll/manual-payroll";
 import { useCan } from "@/lib/use-can";
@@ -23,7 +23,7 @@ import { AdjustDialog } from "@/features/payroll/adjust-dialog";
 import { PayDialog } from "@/features/payroll/pay-dialog";
 import { ReasonDialog } from "@/features/payroll/reason-dialog";
 import { Checkbox } from "@/components/ui/checkbox";
-import { runStatusLabel, type LineStatus, type RunLine, type RunStatus } from "@/features/payroll/types";
+import { runStatusLabel, type LineStatus, type RunLine, type RunStatus, type SlabCheck } from "@/features/payroll/types";
 import { Button } from "@/components/ui/button";
 import { ApproxTotal } from "@/features/payroll/currency-amounts";
 import { ExportButton } from "@/components/ui/export-button";
@@ -163,6 +163,9 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
   // Undo a pull (2026-12-04): which one is being asked about, after a "sure?".
   const undoPull = useUndoPull(id);
   const refreshLines = useRefreshLines(id);
+  // Correct slab (2026-12-04): whose salary slab is being put right for the payslip as HR has it now, after a "sure?".
+  const correctSlabs = useCorrectSlabs(id);
+  const [correcting, setCorrecting] = useState<SlabCheck[] | null>(null);
   const [undoingPull, setUndoingPull] = useState<PullKind | null>(null);
   const removeAdjustment = useRemoveAdjustment(id);
   const approve = useApproveRun(id);
@@ -237,6 +240,11 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
   const selectable = canPay || (openForAdjustment && !manual);
   /** More than one currency among the people on this run. */
   const mixed = (run.byCurrency?.length ?? 0) > 1;
+  /** Salary slabs worked out on a payslip HR has since changed (2026-12-04), and who of them Correct slab can put right. */
+  const slabChecks = manual ? [] : (run.slabChecks ?? []);
+  const slabCheckOf = new Map(slabChecks.map((c) => [c.lineId, c]));
+  const canCorrectSlab = (c: SlabCheck) => !c.heldMinor && can("payroll:write") && (openForAdjustment || adjustAfterApproval);
+  const correctable = slabChecks.filter(canCorrectSlab);
   /**
    * What everybody is paid in when that is one currency: theirs, which is not
    * always the run's. An all-rupee month handed over as a dirham batch would
@@ -615,6 +623,77 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
         </Card>
       )}
 
+      {slabChecks.length > 0 && (
+        <Card className="space-y-2 border-warning/20 bg-warning/5 p-4 text-sm">
+          <div className="flex flex-wrap items-center gap-3">
+            <p className="flex min-w-0 flex-1 items-center gap-2 font-medium text-warning">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              {slabChecks.length} salary slab(s) no longer match the payslip — HR changed it after the slab was worked out
+            </p>
+            {correctable.length > 1 && (
+              <Button size="sm" variant="secondary" onClick={() => setCorrecting(correctable)}>
+                Correct all {correctable.length}
+              </Button>
+            )}
+          </div>
+          {slabChecks.map((c) => (
+            <div key={c.lineId} className="flex flex-wrap items-center gap-2 border-t border-warning/10 pt-2">
+              <span className="min-w-0 flex-1">
+                <span className="font-medium">{c.name}</span>
+                {c.employeeCode && <span className="text-foreground-muted"> · {c.employeeCode}</span>}
+                <span className="text-foreground-muted">
+                  {" — "}worked out on a payslip of{" "}
+                  {c.paidThenMinor !== null ? <MoneyDisplay minor={c.paidThenMinor} currency={c.currency} /> : "an earlier figure"}, HR has it at{" "}
+                  <MoneyDisplay minor={c.paidNowMinor} currency={c.currency} /> now (contract <MoneyDisplay minor={c.monthlyMinor} currency={c.currency} />,
+                  slab <MoneyDisplay minor={c.slabMinor} currency={c.currency} />). Slab{" "}
+                  <SignedMoney minor={c.onRunMinor} currency={c.currency} /> on the run, should be <SignedMoney minor={c.shouldBeMinor} currency={c.currency} />.
+                </span>
+              </span>
+              <span className={`whitespace-nowrap font-medium ${c.gapMinor < 0 ? "text-danger" : "text-success"}`}>
+                <SignedMoney minor={c.gapMinor} currency={c.currency} />
+              </span>
+              {c.heldMinor > 0 ? (
+                <span className="text-xs text-danger" title="Taking it off now would leave them below what they have been paid.">
+                  Already paid — take <MoneyDisplay minor={c.heldMinor} currency={c.currency} /> off next month&apos;s payroll
+                </span>
+              ) : canCorrectSlab(c) && (
+                <Button
+                  size="sm" variant="secondary"
+                  loading={correctSlabs.isPending && (correctSlabs.variables ?? []).includes(c.lineId)}
+                  onClick={() => setCorrecting([c])}
+                >
+                  Correct slab
+                </Button>
+              )}
+            </div>
+          ))}
+          <p className="text-xs text-foreground-muted">
+            {openForAdjustment
+              ? "Before approval, Correct slab (or Refresh from HRMS) works their slab out again on the payslip as it is now."
+              : "After approval, Correct slab adds the difference to their payslip in HRMS as an after-approval line; somebody already paid in full is then owed it."}
+          </p>
+        </Card>
+      )}
+      {(correctSlabs.data || correctSlabs.isError) && (
+        <p className={`text-sm ${correctSlabs.isError ? "text-danger" : "text-foreground-muted"}`}>
+          {correctSlabs.isError ? (correctSlabs.error as Error).message : correctSlabs.data!.message}
+        </p>
+      )}
+      <ConfirmDialog
+        open={Boolean(correcting)}
+        onOpenChange={(o) => { if (!o) setCorrecting(null); }}
+        title={correcting?.length === 1 ? `Correct ${correcting[0]!.name}'s salary slab?` : `Correct ${correcting?.length ?? 0} salary slabs?`}
+        description={correcting
+          ? `${correcting.map((c) => `${c.name}: ${c.gapMinor < 0 ? "−" : "+"}${c.currency} ${(Math.abs(c.gapMinor) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`).join(", ")}. `
+            + (openForAdjustment
+              ? "Their slab line is worked out again on the payslip as HR has it now, here and in HRMS."
+              : "The difference goes on their payslip in HRMS as an after-approval line.")
+          : ""}
+        confirmLabel="Correct"
+        pending={correctSlabs.isPending}
+        onConfirm={() => correcting && correctSlabs.mutate(correcting.map((c) => c.lineId), { onSettled: () => setCorrecting(null) })}
+      />
+
       {notes.length > 0 && (
         <Card className="space-y-1.5 border-warning/20 bg-warning/5 p-4 text-sm">
           <p className="flex items-center gap-2 font-medium text-warning">
@@ -785,7 +864,9 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
               size="sm"
               loading={refreshLines.isPending}
               onClick={() => refreshLines.mutate()}
-              title="Each payslip's earnings and deductions as HRMS has them now. Nobody's pay changes."
+              title={openForAdjustment
+                ? "Each payslip's earnings and deductions as HRMS has them now. Nobody's pay changes — except a salary slab worked out on a payslip HR has since changed, which is worked out again."
+                : "Each payslip's earnings and deductions as HRMS has them now. Nobody's pay changes; a salary slab out of step with its payslip is named, for Correct slab."}
             >
               <RefreshCw className="mr-1.5 h-3.5 w-3.5" />Refresh from HRMS
             </Button>
@@ -1023,6 +1104,25 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
                                 </li>
                               ))}
                             </ul>
+                            {slabCheckOf.get(l.id) && (() => {
+                              const c = slabCheckOf.get(l.id)!;
+                              return (
+                                <p className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-warning/20 bg-warning/5 px-3 py-2 text-sm text-warning">
+                                  <span className="min-w-0 flex-1">
+                                    Salary slab worked out on a payslip of{" "}
+                                    {c.paidThenMinor !== null ? <MoneyDisplay minor={c.paidThenMinor} currency={c.currency} /> : "an earlier figure"}; HR has it at{" "}
+                                    <MoneyDisplay minor={c.paidNowMinor} currency={c.currency} /> now — should be <SignedMoney minor={c.shouldBeMinor} currency={c.currency} />,{" "}
+                                    <SignedMoney minor={c.gapMinor} currency={c.currency} /> from what is on the run.
+                                    {c.heldMinor > 0 && <> Already paid: take it off next month&apos;s payroll.</>}
+                                  </span>
+                                  {canCorrectSlab(c) && (
+                                    <Button size="sm" variant="secondary" onClick={(e) => { e.stopPropagation(); setCorrecting([c]); }}>
+                                      Correct slab
+                                    </Button>
+                                  )}
+                                </p>
+                              );
+                            })()}
                           </div>
                         )}
 
@@ -1212,6 +1312,11 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
       />
     </div>
   );
+}
+
+/** An amount with its sign: + for money to them, − for money off. */
+function SignedMoney({ minor, currency }: { minor: number; currency: string }) {
+  return <>{minor < 0 ? "−" : "+"}<MoneyDisplay minor={Math.abs(minor)} currency={currency} /></>;
 }
 
 /** One labelled amount inside a per-currency card. */

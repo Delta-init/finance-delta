@@ -148,3 +148,7 @@ export const removeManualLine = asyncHandler(async (req: Request, res: Response)
 export const deleteManualRun = asyncHandler(async (req: Request, res: Response) => {
   ok(res, await manual.deleteManualRun(orgId(req), req.params.id!));
 });
+
+export const refreshLines = asyncHandler(async (req: Request, res: Response) => {
+  ok(res, await adjustments.refreshLinesFromHrms(orgId(req), req.params.id!));
+});

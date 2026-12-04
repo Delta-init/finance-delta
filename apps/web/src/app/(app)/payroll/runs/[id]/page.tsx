@@ -15,7 +15,7 @@ import { MoneyDisplay } from "@/components/ui/money";
 import {
   usePayrollRun, useAddAdjustments, usePullCommissions, usePullCsCommission, usePullSlabSalaries, useRemoveAdjustment,
   useApproveRun, useUnapproveRun, useReturnRun, usePayRun, useRetrySync, useReversePayment, useHoldLine,
-  useRemoveManualLine, useDeleteManualRun, useUndoPull, type PullKind,
+  useRemoveManualLine, useDeleteManualRun, useUndoPull, useRefreshLines, type PullKind,
 } from "@/features/payroll/api";
 import { ConfirmDialog, ImportPayrollDialog, LineDialog, manualParts } from "@/features/payroll/manual-payroll";
 import { useCan } from "@/lib/use-can";
@@ -56,6 +56,12 @@ const LINE_LABEL: Record<LineStatus, string> = {
 const PLACE: Record<string, string> = { AED: "Dubai", INR: "India" };
 const ATTENDANCE_DEDUCTION = /^(Loss of Pay|Late Penalty|Early-Out Penalty)\b/;
 const LOAN_DEDUCTION = /^(Loan repayment|Salary advance)\b/;
+/**
+ * What a payslip's lines leave unexplained: its earnings less its deductions should be the net pay HRMS gave. Not zero
+ * when HRMS changed the payslip after the import and the lines here are a step behind (2026-12-04) — more than zero is
+ * a deduction that is not listed, less is an earning.
+ */
+const hrmsGap = (l: RunLine) => l.grossMinor - l.deductionsMinor - l.netFromHrmsMinor;
 function splitLines(l: RunLine) {
   const sum = (items: RunLine["earnings"], keep: (label: string) => boolean) =>
     items.filter((i) => keep(i.label)).reduce((a, i) => a + i.amountMinor, 0);
@@ -156,6 +162,7 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
   const pullCs = usePullCsCommission(id);
   // Undo a pull (2026-12-04): which one is being asked about, after a "sure?".
   const undoPull = useUndoPull(id);
+  const refreshLines = useRefreshLines(id);
   const [undoingPull, setUndoingPull] = useState<PullKind | null>(null);
   const removeAdjustment = useRemoveAdjustment(id);
   const approve = useApproveRun(id);
@@ -209,6 +216,7 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
   const openForAdjustment = run.status === "imported" || run.status === "additions";
   /** Entered in finance, not from HRMS (2026-11-11): nothing on it goes to HRMS — no additions, pulls or sending back. */
   const manual = run.source === "manual";
+  const behind = manual ? 0 : run.lines.filter((l) => hrmsGap(l) !== 0).length;
   /** Its people can be added, changed and removed: before approval, by somebody who may write payroll. */
   const editablePeople = manual && run.status === "imported" && can("payroll:write");
   // Somebody can be held or released until the run is paid.
@@ -771,8 +779,29 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
           <Button variant="ghost" size="sm" onClick={() => setAllOpen(!allOpen)}>
             {allOpen ? "Hide the lines" : "Show every line"}
           </Button>
+          {!manual && can("payroll:write") && (
+            <Button
+              variant="ghost"
+              size="sm"
+              loading={refreshLines.isPending}
+              onClick={() => refreshLines.mutate()}
+              title="Each payslip's earnings and deductions as HRMS has them now. Nobody's pay changes."
+            >
+              <RefreshCw className="mr-1.5 h-3.5 w-3.5" />Refresh from HRMS
+            </Button>
+          )}
+          {behind > 0 && (
+            <span className="text-xs text-warning" title="Their payslip changed in HRMS after this month was imported. Refresh from HRMS shows what changed.">
+              {behind} payslip(s) changed in HRMS
+            </span>
+          )}
           <span className="ml-auto text-xs text-foreground-muted">{lines.length} of {run.lines.length}</span>
         </div>
+        {(refreshLines.data || refreshLines.isError) && (
+          <p className={`border-b border-border px-5 py-2 text-sm ${refreshLines.isError ? "text-danger" : "text-foreground-muted"}`}>
+            {refreshLines.isError ? (refreshLines.error as Error).message : refreshLines.data!.message}
+          </p>
+        )}
 
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -929,6 +958,17 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
                           <Breakdown title="Earnings" items={l.earnings} currency={l.currency || run.currency} />
                           <Breakdown title="Deductions" items={l.deductions} currency={l.currency || run.currency} />
                         </div>
+                        {!manual && hrmsGap(l) !== 0 && (
+                          <p className="mt-3 flex items-center justify-between gap-3 rounded-md border border-warning/20 bg-warning/5 px-3 py-2 text-sm text-warning">
+                            <span>
+                              Changed in HRMS since the import — {hrmsGap(l) > 0 ? "a deduction" : "an earning"} not listed above.
+                              Refresh from HRMS shows what it is.
+                            </span>
+                            <span className="whitespace-nowrap font-medium">
+                              {hrmsGap(l) > 0 ? "−" : "+"} <MoneyDisplay minor={Math.abs(hrmsGap(l))} currency={l.currency || run.currency} />
+                            </span>
+                          </p>
+                        )}
 
                         {(adjustmentsByLine.get(l.id) ?? []).length > 0 && (
                           <div className="mt-4">

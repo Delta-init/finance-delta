@@ -125,6 +125,18 @@ export function useUndoPull(runId: string) {
   });
 }
 
+/**
+ * Refresh from HRMS (2026-12-04): each payslip's earnings and deductions as HRMS has them now. A payslip changed in
+ * HRMS after the import kept its old lines here while its net pay moved. Nobody's pay changes.
+ */
+export function useRefreshLines(runId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post<{ changed: number; netDiffers: string[]; message: string }>(`payroll/runs/${runId}/lines/refresh`, {}),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: [...KEY, "runs", runId] }),
+  });
+}
+
 export function useRemoveAdjustment(runId: string) {
   const qc = useQueryClient();
   return useMutation({

@@ -111,3 +111,6 @@ export const addManualLinesSchema = z.object({
 });
 
 export const updateManualLineSchema = manualPayrollLineSchema;
+
+/** Undo a pull (2026-12-04): which one — earned commission (finance's and the CRMs'), CS commission, salary slabs. */
+export const undoPullSchema = z.object({ what: z.enum(["commission", "cs_commission", "slabs"]) });

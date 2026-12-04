@@ -4,7 +4,7 @@ import { requirePermission } from "../../middleware/rbac";
 import { validateBody } from "../../middleware/validate";
 import {
   addAdjustmentsSchema, holdLineSchema, importRunSchema, payRunSchema, returnRunSchema, reversePaymentSchema,
-  createManualRunSchema, addManualLinesSchema, updateManualLineSchema,
+  createManualRunSchema, addManualLinesSchema, updateManualLineSchema, undoPullSchema,
 } from "./payroll.schemas";
 import { withReference } from "@delta/shared";
 import * as c from "./payroll.controller";
@@ -44,6 +44,7 @@ router.post("/runs/:id/adjustments", requirePermission("payroll:write"), validat
 router.post("/runs/:id/commissions/pull", requirePermission("payroll:write"), c.pullCommissions);
 router.post("/runs/:id/cs-commission/pull", requirePermission("payroll:write"), c.pullCsCommission);
 router.post("/runs/:id/slabs/pull", requirePermission("payroll:write"), c.pullSlabSalaries);
+router.post("/runs/:id/pulls/undo", requirePermission("payroll:write"), validateBody(undoPullSchema), c.undoPull);
 router.delete("/runs/:id/adjustments/:externalId", requirePermission("payroll:write"), c.removeAdjustment);
 
 // Sign-off and payment. "pay" is its own permission, separate from approve and

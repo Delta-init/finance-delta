@@ -15,7 +15,7 @@ import { MoneyDisplay } from "@/components/ui/money";
 import {
   usePayrollRun, useAddAdjustments, usePullCommissions, usePullCsCommission, usePullSlabSalaries, useRemoveAdjustment,
   useApproveRun, useUnapproveRun, useReturnRun, usePayRun, useRetrySync, useReversePayment, useHoldLine,
-  useRemoveManualLine, useDeleteManualRun,
+  useRemoveManualLine, useDeleteManualRun, useUndoPull, type PullKind,
 } from "@/features/payroll/api";
 import { ConfirmDialog, ImportPayrollDialog, LineDialog, manualParts } from "@/features/payroll/manual-payroll";
 import { useCan } from "@/lib/use-can";
@@ -154,6 +154,9 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
   const pullCommissions = usePullCommissions(id);
   const pullSlabs = usePullSlabSalaries(id);
   const pullCs = usePullCsCommission(id);
+  // Undo a pull (2026-12-04): which one is being asked about, after a "sure?".
+  const undoPull = useUndoPull(id);
+  const [undoingPull, setUndoingPull] = useState<PullKind | null>(null);
   const removeAdjustment = useRemoveAdjustment(id);
   const approve = useApproveRun(id);
   const returnRun = useReturnRun(id);
@@ -268,6 +271,31 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
     if (!adjustmentsByLine.has(a.lineId)) adjustmentsByLine.set(a.lineId, []);
     adjustmentsByLine.get(a.lineId)!.push(a);
   }
+
+  /** What each pull has on the run now: how many lines and how much, for its Undo button and the question it asks. */
+  const pulled = (sources: string[]) => {
+    const items = run.adjustments.filter((a) => sources.includes(a.source));
+    return { count: items.length, minor: items.reduce((t, a) => t + (a.kind === "deduction" ? -a.amountMinor : a.amountMinor), 0) };
+  };
+  const UNDO: Record<PullKind, { name: string; count: number; minor: number }> = {
+    slabs: { name: "salary slabs", ...pulled(["crm_slab"]) },
+    commission: { name: "earned commission", ...pulled(["commission", "crm_commission"]) },
+    cs_commission: { name: "CS commission", ...pulled(["cs_commission"]) },
+  };
+  const canUndo = openForAdjustment || adjustAfterApproval;
+  const undoButton = (what: PullKind) => canUndo && UNDO[what].count > 0 && (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="text-danger"
+      loading={undoPull.isPending && undoPull.variables === what}
+      disabled={undoPull.isPending}
+      onClick={() => setUndoingPull(what)}
+      title={`Takes the ${UNDO[what].count} ${UNDO[what].name} line(s) off this run and off the payslips in HRMS`}
+    >
+      <Undo2 className="mr-1.5 h-3.5 w-3.5" />Undo {UNDO[what].name}
+    </Button>
+  );
 
   return (
     <div className="space-y-6 p-6">
@@ -520,6 +548,7 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
           >
             <Layers className="mr-1.5 h-3.5 w-3.5" />Pull salary slabs
           </Button>
+          {undoButton("slabs")}
           <Button
             variant="secondary"
             size="sm"
@@ -528,7 +557,11 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
           >
             <TrendingUp className="mr-1.5 h-3.5 w-3.5" />Pull earned commission
           </Button>
+          {undoButton("commission")}
           </>}
+          {/* After approval the pulls are gone but what they added can still come off, as each line's own ✕ does. */}
+          {!openForAdjustment && undoButton("slabs")}
+          {!openForAdjustment && undoButton("commission")}
           {/* Its own button (2026-11-06), before approval and after: it only adds — somebody paid becomes part paid. */}
           {(openForAdjustment || adjustAfterApproval) && (
             <Button
@@ -541,6 +574,7 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
               <Headset className="mr-1.5 h-3.5 w-3.5" />Pull CS commission
             </Button>
           )}
+          {undoButton("cs_commission")}
         </Card>
       )}
 
@@ -553,9 +587,23 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
       {pullCs.data && (
         <p className="text-sm text-foreground-muted">{pullCs.data.message}</p>
       )}
-      {(addAdjustments.isError || pullCommissions.isError || pullCs.isError || pullSlabs.isError || removeAdjustment.isError) && (
+      {undoPull.data && (
+        <p className="text-sm text-foreground-muted">{undoPull.data.message}</p>
+      )}
+      <ConfirmDialog
+        open={Boolean(undoingPull)}
+        onOpenChange={(o) => { if (!o) setUndoingPull(null); }}
+        title={undoingPull ? `Undo ${UNDO[undoingPull].name}?` : "Undo?"}
+        description={undoingPull
+          ? `${UNDO[undoingPull].count} line(s) come off this run and off the payslips in HRMS. ${undoingPull === "slabs" ? "They" : "The commission"} can be pulled again. Somebody already paid theirs keeps it.`
+          : ""}
+        confirmLabel="Undo"
+        pending={undoPull.isPending}
+        onConfirm={() => undoingPull && undoPull.mutate(undoingPull, { onSettled: () => setUndoingPull(null) })}
+      />
+      {(addAdjustments.isError || pullCommissions.isError || pullCs.isError || pullSlabs.isError || removeAdjustment.isError || undoPull.isError) && (
         <Card className="border-danger/20 bg-danger/5 p-4 text-sm text-danger">
-          {((addAdjustments.error ?? pullCommissions.error ?? pullCs.error ?? pullSlabs.error ?? removeAdjustment.error) as Error).message}
+          {((addAdjustments.error ?? pullCommissions.error ?? pullCs.error ?? pullSlabs.error ?? removeAdjustment.error ?? undoPull.error) as Error).message}
         </Card>
       )}
 

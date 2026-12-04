@@ -712,6 +712,59 @@ export async function removeAdjustment(orgId: string, runId: string, externalId:
   return { message: "Adjustment removed", externalId };
 }
 
+/** What each pull puts on a run, by the adjustment's source. */
+const PULL_SOURCES = {
+  commission: ["commission", "crm_commission"],
+  cs_commission: ["cs_commission"],
+  slabs: ["crm_slab"],
+} as const;
+const PULL_NAME = { commission: "earned commission", cs_commission: "CS commission", slabs: "salary slab" } as const;
+export type PullKind = keyof typeof PULL_SOURCES;
+
+/**
+ * Undo a pull (the user, 2026-12-04: "we need option undo the pull … undo the CS commission and earned commission"):
+ * every line that pull put on the run comes off, one after another, each exactly as its own ✕ takes it off — HRMS's
+ * payslip first, then the run, and the commission is free to be pulled or paid again. Somebody already paid more than
+ * they would be owed without it keeps theirs and is named. If HRMS fails part-way, what came off stays off and the
+ * answer says so: Undo again takes the rest.
+ */
+export async function undoPull(orgId: string, runId: string, what: PullKind) {
+  const run = await loadRun(orgId, runId);
+  requireHrmsRun(run, `Undo ${PULL_NAME[what]}`);
+  requireAdjustable(run);
+  const sources: readonly string[] = PULL_SOURCES[what];
+  const mine = run.adjustments.filter((a) => sources.includes(a.source)).map((a) => ({
+    externalId: a.externalId,
+    amountMinor: a.kind === "deduction" ? -a.amountMinor : a.amountMinor,
+    name: run.lines.find((l) => String(l._id) === String(a.lineId))?.name ?? "",
+  }));
+  if (!mine.length) return { removed: 0, skipped: [] as string[], message: `No ${PULL_NAME[what]} is on this run.` };
+
+  let removed = 0;
+  let totalMinor = 0;
+  const skipped: string[] = [];
+  let failure = "";
+  for (const a of mine) {
+    try {
+      await removeAdjustment(orgId, runId, a.externalId);
+      removed += 1;
+      totalMinor += a.amountMinor;
+    } catch (err) {
+      // Already paid to them: theirs stays, the others still come off.
+      if (err instanceof AppError && err.code === "CONFLICT") { skipped.push(a.name || a.externalId); continue; }
+      // Gone meanwhile (somebody's ✕): nothing left to take off.
+      if (err instanceof AppError && err.code === "NOT_FOUND") continue;
+      if (!removed) throw err;
+      failure = err instanceof Error ? err.message : "it failed";
+      break;
+    }
+  }
+  const parts = [`${removed} ${PULL_NAME[what]} line(s) taken off, ${formatMinor(totalMinor, run.currency)} in total.`];
+  if (skipped.length) parts.push(`Kept, already paid to them: ${[...new Set(skipped)].join(", ")}.`);
+  if (failure) parts.push(`Then it stopped (${failure}) — ${mine.length - removed - skipped.length} still on the run. Undo again to take the rest.`);
+  return { removed, skipped, message: parts.join(" ") };
+}
+
 /**
  * Turns HRMS's answer into something worth reading.
  *

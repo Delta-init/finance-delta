@@ -341,7 +341,7 @@ async function main() {
     await PayrollRun.updateOne({ _id: before.id, "lines._id": victim.id }, { $set: { "lines.$.deductions": [], "lines.$.deductionsMinor": 0 } });
     const stale = (await payroll.getRun(orgId, runId)).lines.find((l) => l.id === victim.id)!;
     check("a payslip a step behind: no deduction listed, the pay less than the earnings", stale.deductions.length === 0 && stale.grossMinor !== stale.netFromHrmsMinor);
-    const refreshed = await adjustments.refreshLinesFromHrms(orgId, runId);
+    const refreshed = await adjustments.refreshLinesFromHrms(orgId, runId, actor);
     const after = await payroll.getRun(orgId, runId);
     const fixed = after.lines.find((l) => l.id === victim.id)!;
     check("Refresh from HRMS: that payslip's deductions are back", refreshed.changed === 1 && fixed.deductions.length === victim.deductions.length
@@ -351,7 +351,7 @@ async function main() {
     check("…HRMS's net pay is the run's for everybody", refreshed.netDiffers.length === 0, refreshed.netDiffers.join(", "));
     check("…nobody's pay moved", after.totals.payableMinor === before.totals.payableMinor
       && after.lines.every((l) => l.payableMinor === before.lines.find((b) => b.id === l.id)!.payableMinor));
-    check("…refreshed again: nothing to change", (await adjustments.refreshLinesFromHrms(orgId, runId)).changed === 0);
+    check("…refreshed again: nothing to change", (await adjustments.refreshLinesFromHrms(orgId, runId, actor)).changed === 0);
   }
   // The CRM salary slabs (2026-11-01): Aisha's contract is 12,000; HR sent a whole month, no days off.
   const onSlab = (salary: number, more: object[] = []) => [
@@ -399,6 +399,64 @@ async function main() {
   slabs.people = onSlab(15_000);
   await adjustments.pullSlabSalaries(orgId, runId, actor);
   check("back on 15,000 for the rest of the month: +3,000", (await slabItems())[0]?.amountMinor === 3_000_00);
+
+  // ── A salary slab worked out on a payslip HR changed afterwards (2026-12-04) ──
+  // HR changes Aisha's salary in the scratch HRMS; her payslip is rebuilt on it the next time anything lands on it.
+  const hrmsDb = process.env.E2E_HRMS_DB ?? "";
+  if (!/127\.0\.0\.1|localhost/.test(hrmsDb) || !/e2e/i.test(hrmsDb)) throw new Error(`E2E_HRMS_DB must be the scratch HRMS database, got "${hrmsDb}"`);
+  const hrConn = await mongoose.createConnection(hrmsDb).asPromise();
+  const hrSetsSalary = async (salary: number) => {
+    const r = await hrConn.collection("employees").updateOne({ employeeCode: "E2E001" }, { $set: { salary } });
+    if (r.matchedCount !== 1) throw new Error("Aisha isn't in the scratch HRMS");
+  };
+  // The slab items as stored, with the figures they were worked out from.
+  const rawSlab = async () => ((await PayrollRun.findById(runId).lean())!.adjustments as any[]).filter((a) => a.source === "crm_slab");
+  const slabEarnings = (l: { earnings: Array<{ label: string; amount: number }> }) => l.earnings.filter((e) => e.label.startsWith("Salary slab")).map((e) => e.amount).join(",");
+  const aishaPayable = async () => (await payroll.getRun(orgId, runId)).lines.find((l) => l.id === aisha.id)!.payableMinor;
+  // Something on her payslip and off again: HRMS rebuilds it each time.
+  const nudge = async () => {
+    await adjustments.addAdjustments(orgId, runId, [{ lineId: aisha.id, kind: "addition", label: "E2E nudge", amountMinor: 1_00 }], actor);
+    const n = (await payroll.getRun(orgId, runId)).adjustments.find((a) => a.label === "E2E nudge")!;
+    await adjustments.removeAdjustment(orgId, runId, n.externalId);
+  };
+  {
+    const stored = (await rawSlab())[0];
+    check("the slab item keeps what it was worked out from: contract 12,000, payslip 12,000, slab 15,000",
+      stored?.slabBasis?.monthlyMinor === 12_000_00 && stored.slabBasis.paidMinor === 12_000_00 && stored.slabBasis.slabMinor === 15_000_00, JSON.stringify(stored?.slabBasis));
+    // An item from before the figures were kept: read back from its words.
+    await PayrollRun.updateOne({ _id: runId }, { $unset: { "adjustments.$[a].slabBasis": "" } }, { arrayFilters: [{ "a.source": "crm_slab" }] });
+    const quiet = await adjustments.refreshLinesFromHrms(orgId, runId, actor);
+    check("…an older item with no figures kept: read from its words, nothing out of step", (await rawSlab())[0]?.slabBasis == null && quiet.slabsOutOfStep === 0 && quiet.slabsRedone === 0, quiet.message);
+
+    await hrSetsSalary(10_000);
+    await nudge();
+    let r = await payroll.getRun(orgId, runId);
+    const c = r.slabChecks.find((x) => x.lineId === aisha.id);
+    check("HR made Aisha's salary 10,000, her payslip rebuilt: her slab named out of step — should be +5,000, 2,000 more",
+      r.slabChecks.length === 1 && c?.paidThenMinor === 12_000_00 && c.paidNowMinor === 10_000_00 && c.monthlyMinor === 10_000_00
+      && c.onRunMinor === 3_000_00 && c.shouldBeMinor === 5_000_00 && c.gapMinor === 2_000_00 && c.heldMinor === 0, JSON.stringify(c));
+    const redo = await adjustments.refreshLinesFromHrms(orgId, runId, actor);
+    r = await payroll.getRun(orgId, runId);
+    let raw = await rawSlab();
+    let slipNow = await aishaEarnings();
+    check("Refresh from HRMS before approval: her slab worked out again — one item, +5,000, on the 10,000 payslip",
+      redo.slabsRedone === 1 && raw.length === 1 && raw[0].kind === "addition" && raw[0].amountMinor === 5_000_00 && raw[0].label === "Salary slab — Sales CRM A, AED 15,000.00"
+      && raw[0].slabBasis?.paidMinor === 10_000_00 && /worked out again/.test(raw[0].notes), `${redo.message} | ${raw.map((a) => `${a.kind} ${a.amountMinor}`).join(", ")}`);
+    check("…HRMS's payslip has the 5,000, not the 3,000; nothing out of step; HRMS's net is the run's",
+      slabEarnings(slipNow) === "5000" && r.slabChecks.length === 0 && Math.round(slipNow.netPay * 100) === r.lines.find((l) => l.id === aisha.id)!.payableMinor,
+      `${slabEarnings(slipNow)} | ${slipNow.netPay} vs ${r.lines.find((l) => l.id === aisha.id)!.payableMinor / 100}`);
+    // Back as it was, for the rest of the run.
+    await hrSetsSalary(12_000);
+    await nudge();
+    check("…HR put it back to 12,000: out of step again, 2,000 too much", (await payroll.getRun(orgId, runId)).slabChecks[0]?.gapMinor === -2_000_00);
+    const back = await adjustments.refreshLinesFromHrms(orgId, runId, actor);
+    r = await payroll.getRun(orgId, runId);
+    raw = await rawSlab();
+    slipNow = await aishaEarnings();
+    check("…refreshed: +3,000 again, here and in HRMS, nothing out of step",
+      back.slabsRedone === 1 && raw.length === 1 && raw[0].amountMinor === 3_000_00 && slabEarnings(slipNow) === "3000" && r.slabChecks.length === 0
+      && Math.round(slipNow.netPay * 100) === r.lines.find((l) => l.id === aisha.id)!.payableMinor, back.message);
+  }
 
   run = await payroll.getRun(orgId, runId);
   check("commission written back to the payslip in HRMS",
@@ -847,6 +905,60 @@ async function main() {
     nadiaRev.status === "partially_paid" && nadiaRev.payableMinor - nadiaRev.amountPaidMinor === 400_00 && (await slipOf("E2E003")) === "issued", nadiaRev.status);
   const payNadia2 = await payments.payRun(orgId, runId, { lineIds: [e2e003.id], bankAccountId: String(bank._id), method: "cash", paidOn: today }, actor);
   check("…paid again: paid, her payslip paid", payNadia2.finishedCount === 1 && (await slipOf("E2E003")) === "paid");
+
+  // ── A salary slab out of step after approval (2026-12-04) ─────────────
+  step("12. A salary slab worked out on a payslip HR changed after approval: named, then Correct slab");
+  {
+    const aishaLine = async () => (await payroll.getRun(orgId, runId)).lines.find((l) => l.id === aisha.id)!;
+    const payAisha = async () => {
+      const l = await aishaLine();
+      if (l.payableMinor - l.amountPaidMinor > 0) await payments.payRun(orgId, runId, { lineIds: [aisha.id], bankAccountId: String(bank._id), method: "cash", paidOn: today }, actor);
+    };
+    await payAisha();
+    check("Aisha paid in full, her slab +3,000", (await aishaLine()).status === "paid" && (await rawSlab()).map((a) => a.amountMinor).join() === "300000");
+    // HR makes her salary 10,000; a bonus lands on her payslip after approval, and HRMS rebuilds it on the 10,000.
+    await hrSetsSalary(10_000);
+    await adjustments.addAdjustments(orgId, runId, [{ lineId: aisha.id, kind: "addition", label: "Year-end bonus", amountMinor: 2_500_00 }], actor);
+    let r = await payroll.getRun(orgId, runId);
+    let c = r.slabChecks.find((x) => x.lineId === aisha.id);
+    check("her slab named out of step: should be +5,000, 2,000 more, nothing held",
+      c?.shouldBeMinor === 5_000_00 && c.gapMinor === 2_000_00 && c.paidThenMinor === 12_000_00 && c.paidNowMinor === 10_000_00 && c.heldMinor === 0, JSON.stringify(c));
+    const payableBefore = await aishaPayable();
+    const flagged = await adjustments.refreshLinesFromHrms(orgId, runId, actor);
+    check("Refresh from HRMS after approval: named for Correct slab, her pay and her slab as they were",
+      flagged.slabsRedone === 0 && flagged.slabsOutOfStep === 1 && /Correct slab/.test(flagged.message) && (await aishaPayable()) === payableBefore && (await rawSlab()).length === 1, flagged.message);
+
+    const corrected = await adjustments.correctSlabs(orgId, runId, actor, [aisha.id]);
+    r = await payroll.getRun(orgId, runId);
+    const raw = await rawSlab();
+    const fix = raw.find((a) => a.afterApproval);
+    check("Correct slab: +2,000 as an after-approval line, named for the slab, its figures kept",
+      corrected.corrected === 1 && raw.length === 2 && fix?.kind === "addition" && fix.amountMinor === 2_000_00
+      && fix.label === "Salary slab correction — Sales CRM A, AED 15,000.00" && fix.slabBasis?.paidMinor === 10_000_00, corrected.message);
+    const l = r.lines.find((x) => x.id === aisha.id)!;
+    const s = await aishaEarnings();
+    check("…on her HRMS payslip; owed the bonus less the 2,000 Basic, plus the correction — 2,500, part paid; HRMS's net is the run's",
+      s.earnings.some((e) => e.label === fix?.label && e.amount === 2_000) && l.payableMinor - l.amountPaidMinor === 2_500_00 && l.status === "partially_paid"
+      && Math.round(s.netPay * 100) === l.payableMinor, `${formatMinor(l.payableMinor - l.amountPaidMinor, "AED")} ${l.status} | ${s.netPay} vs ${l.payableMinor / 100}`);
+    check("…nothing out of step now; Correct slab again does nothing", r.slabChecks.length === 0 && (await adjustments.correctSlabs(orgId, runId, actor)).corrected === 0);
+
+    // Paid; then HR makes it 14,000 and she is paid that too: her slab should come down by 4,000 she has already had.
+    await payAisha();
+    await hrSetsSalary(14_000);
+    await adjustments.addAdjustments(orgId, runId, [{ lineId: aisha.id, kind: "addition", label: "Travel", amountMinor: 1_00 }], actor);
+    await payAisha();
+    r = await payroll.getRun(orgId, runId);
+    c = r.slabChecks.find((x) => x.lineId === aisha.id);
+    check("HR made it 14,000 after she was paid it: out of step by 4,000 too much, held — already paid",
+      (await aishaLine()).status === "paid" && c?.shouldBeMinor === 1_000_00 && c.gapMinor === -4_000_00 && c.heldMinor === 4_000_00, JSON.stringify(c));
+    const payableHeld = await aishaPayable();
+    const items = (await rawSlab()).length;
+    const held = await adjustments.correctSlabs(orgId, runId, actor);
+    check("…Correct slab takes nothing off her: named for next month's payroll, her pay as it was, still out of step",
+      held.corrected === 0 && held.held.length === 1 && /next month's payroll/.test(held.message) && (await rawSlab()).length === items
+      && (await aishaPayable()) === payableHeld && (await payroll.getRun(orgId, runId)).slabChecks.length === 1, held.message);
+  }
+  await hrConn.close();
 
   // ── Result ─────────────────────────────────────────────────────────────
   console.log(`\n${"─".repeat(60)}`);

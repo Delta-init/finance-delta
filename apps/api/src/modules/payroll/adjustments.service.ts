@@ -12,7 +12,7 @@ import { User } from "../user/user.model";
 import { PayrollRun, type PayrollRunDoc } from "./payroll-run.model";
 import { toMinor, formatMinor } from "./money";
 import { recalculate, lineAdjustmentTotal, type RecalcAdjustment, type RecalcRun } from "./recalculate";
-import { isAttendance, slabDifference } from "./slab";
+import { basisFromWords, correctionLabel, isAttendance, slabCheck, slabDifference, type SlabBasis } from "./slab";
 import { afterPayChange, lastPaymentOf } from "./payment.service";
 import { requireHrmsRun } from "./run-source";
 import { payslipLinesNow, sameLines } from "./payslip-lines";
@@ -97,6 +97,8 @@ async function loadRun(orgId: string, runId: string) {
   if (!run) throw new AppError("NOT_FOUND", "Payroll run not found");
   return run;
 }
+/** A run as loaded, which can be saved. */
+type LoadedRun = Awaited<ReturnType<typeof loadRun>>;
 
 /**
  * A stable, unique id for one adjustment.
@@ -187,7 +189,63 @@ function syncLines(run: PayrollRunDoc, batch: HrmsBatch, only?: Set<string>) {
     run.hrmsGrossMinor = run.lines.reduce((a, l) => a + l.grossMinor, 0);
     run.hrmsDeductionsMinor = run.lines.reduce((a, l) => a + l.deductionsMinor, 0);
   }
-  return { changed, netDiffers };
+  // Whose salary slab no longer matches their payslip, now the lines are HRMS's (2026-12-04). Only the people just
+  // brought up to date are worked out again: somebody else's attendance lines may not be HRMS's yet.
+  const synced = only ? new Set(run.lines.filter((l) => only.has(l.hrmsEmployeeId)).map((l) => String(l._id))) : null;
+  const slabs = [
+    ...(synced ? (run.slabChecks ?? []).filter((c) => !synced.has(String(c.lineId))) : []),
+    ...slabChecksFor(run, batch, synced ?? undefined),
+  ];
+  const key = (list: Array<{ lineId: unknown; gapMinor: number; shouldBeMinor: number; paidNowMinor: number }>) =>
+    JSON.stringify(list.map((c) => [String(c.lineId), c.gapMinor, c.shouldBeMinor, c.paidNowMinor]));
+  const slabsMoved = key(run.slabChecks ?? []) !== key(slabs);
+  if (slabsMoved) run.slabChecks = slabs as never;
+  return { changed, netDiffers, slabsMoved };
+}
+
+type SlabCheckRow = {
+  lineId: Types.ObjectId; label: string; crm: string; slabMinor: number; monthlyMinor: number; paidThenMinor: number | null;
+  paidNowMinor: number; onRunMinor: number; shouldBeMinor: number; gapMinor: number; checkedAt: Date;
+};
+
+/**
+ * Everybody on the run whose salary slab items no longer match their payslip as HRMS has it now (2026-12-04: HR
+ * changed three payslips' Basic after the slabs were pulled, and the items stayed as first worked out). The slab is
+ * worked out again exactly as the pull does (slabDifference) — the contract and how much of it the payslip pays from
+ * HRMS, the attendance lines from the payslip — and set against what their slab items come to. Somebody whose slab
+ * can't be read, or whom HRMS sends no salary for, is left out.
+ */
+function slabChecksFor(run: PayrollRunDoc, batch: HrmsBatch, onlyLines?: Set<string>): SlabCheckRow[] {
+  // By payslip, as the pull finds it; by employee for a line imported before payslips were carried.
+  const bySlip = new Map(batch.lines.map((l) => [l.payslipId, l]));
+  const byEmployee = new Map(batch.lines.map((l) => [l.employeeId, l]));
+  const out: SlabCheckRow[] = [];
+  for (const line of run.lines) {
+    if (onlyLines && !onlyLines.has(String(line._id))) continue;
+    const items = run.adjustments
+      .filter((a) => a.source === "crm_slab" && String(a.lineId) === String(line._id))
+      .sort((a, b) => new Date((a as { createdAt?: Date }).createdAt ?? 0).getTime() - new Date((b as { createdAt?: Date }).createdAt ?? 0).getTime());
+    if (!items.length) continue;
+    const salary = ((line.hrmsPayslipId && bySlip.get(line.hrmsPayslipId)) || byEmployee.get(line.hrmsEmployeeId))?.salary;
+    if (!salary) continue;
+    const monthly = toMinor(salary.monthly), paid = toMinor(salary.paid);
+    if (monthly <= 0) continue;
+    const first = items[0]!, last = items[items.length - 1]!;
+    const basisOf = (a: typeof first) => (a as { slabBasis?: SlabBasis | null }).slabBasis ?? null;
+    const words = basisFromWords(first.label, first.notes ?? "");
+    const slab = basisOf(last)?.slabMinor ?? basisOf(first)?.slabMinor ?? words.slabMinor;
+    if (slab === null || slab === undefined) continue;
+    const onRun = items.reduce((t, a) => t + (a.kind === "deduction" ? -a.amountMinor : a.amountMinor), 0);
+    const attendance = line.deductions.filter((d) => isAttendance(d.label)).map((d) => d.amountMinor);
+    const c = slabCheck({ monthly, paid, slab, attendance, onRun });
+    if (c.gap === 0) continue;
+    out.push({
+      lineId: line._id as Types.ObjectId, label: first.label, crm: first.crm ?? "", slabMinor: slab, monthlyMinor: monthly,
+      paidThenMinor: basisOf(last)?.paidMinor ?? basisFromWords(last.label, last.notes ?? "").paidMinor,
+      paidNowMinor: paid, onRunMinor: onRun, shouldBeMinor: c.shouldBe, gapMinor: c.gap, checkedAt: new Date(),
+    });
+  }
+  return out;
 }
 
 /**
@@ -202,20 +260,146 @@ async function syncLinesQuietly(run: PayrollRunDoc, hrmsEmployeeIds: string[]) {
   } catch { /* shown as a difference on the page */ }
 }
 
-/** "Refresh from HRMS" on a run: every payslip's lines as HRMS has them now. Nobody's pay changes. */
-export async function refreshLinesFromHrms(orgId: string, runId: string) {
+/**
+ * "Refresh from HRMS" on a run: every payslip's lines as HRMS has them now. Nobody's pay changes — except, before
+ * approval, a salary slab item worked out on a payslip HR has since changed, which is worked out again (2026-12-04), as
+ * pulling the slabs again would. After approval those are named, for Correct slab.
+ */
+export async function refreshLinesFromHrms(orgId: string, runId: string, actor: { userId: string }) {
   const run = await loadRun(orgId, runId);
   requireHrmsRun(run, "Refresh from HRMS");
-  const { changed, netDiffers } = syncLines(run, await hrmsClient.payrollBatch(run.hrmsOrgId, run.period));
-  if (changed.length) await run.save();
+  const batch = await hrmsClient.payrollBatch(run.hrmsOrgId, run.period);
+  const { changed, netDiffers, slabsMoved } = syncLines(run, batch);
+  if (changed.length || slabsMoved) await run.save();
   const parts = [changed.length
     ? `${changed.length} payslip(s) brought up to date: ${changed.join(", ")}.`
     : "Every payslip already reads as HRMS has it."];
+  const out = run.slabChecks ?? [];
+  let slabsRedone = 0;
+  if (out.length && STATUSES_OPEN_TO_ADJUSTMENT.includes(run.status)) {
+    const fixed = await fixSlabs(orgId, run, out.map((c) => String(c.lineId)), actor);
+    slabsRedone = fixed.corrected;
+    parts.push(fixed.message);
+  } else if (out.length) {
+    parts.push(`${out.length} salary slab(s) no longer match the payslip HR changed: ${out.map((c) => nameOfLine(run, c.lineId)).join(", ")} — Correct slab on the run.`);
+  }
   if (netDiffers.length) {
     parts.push(`HRMS has a different net pay for ${netDiffers.join(", ")} — their pay was not changed here; add or remove something for them, or send the month back to HR.`);
   }
-  return { changed: changed.length, netDiffers, message: parts.join(" ") };
+  return { changed: changed.length, netDiffers, slabsOutOfStep: (run.slabChecks ?? []).length, slabsRedone, message: parts.join(" ") };
 }
+
+const nameOfLine = (run: PayrollRunDoc, lineId: unknown) => run.lines.find((l) => String(l._id) === String(lineId))?.name ?? String(lineId);
+
+/**
+ * Correct slab (2026-12-04): put somebody's salary slab right for the payslip as HRMS has it now — these people, or
+ * everybody out of step. Before approval their slab items are worked out again; after it, the difference is added as a
+ * correction, as Add or deduct would. A correction that would take somebody below what they have been paid is not made:
+ * they are named, for next month.
+ */
+export async function correctSlabs(orgId: string, runId: string, actor: { userId: string }, lineIds?: string[]) {
+  const run = await loadRun(orgId, runId);
+  requireHrmsRun(run, "Correct slab");
+  requireAdjustable(run);
+  syncLines(run, await hrmsClient.payrollBatch(run.hrmsOrgId, run.period));
+  const want = (run.slabChecks ?? []).map((c) => String(c.lineId)).filter((id) => !lineIds?.length || lineIds.includes(id));
+  if (!want.length) {
+    await run.save();
+    return { corrected: 0, held: [] as string[], message: "Every salary slab already matches its payslip." };
+  }
+  return fixSlabs(orgId, run, want, actor);
+}
+
+/** The slab of these people, out of step, put right — see correctSlabs. The run's slab checks are worked out already. */
+async function fixSlabs(orgId: string, run: LoadedRun, lineIds: string[], actor: { userId: string }) {
+  const user = await User.findById(oid(actor.userId)).select("name").lean();
+  const checks = (run.slabChecks ?? []).filter((c) => lineIds.includes(String(c.lineId)));
+  const open = STATUSES_OPEN_TO_ADJUSTMENT.includes(run.status);
+  const working = (c: (typeof checks)[number], line: RunLineDoc, cur: string) => {
+    const f = (m: number) => formatMinor(m, cur);
+    const attendance = line.deductions.filter((d) => isAttendance(d.label));
+    const r = slabDifference({ monthly: c.monthlyMinor, paid: c.paidNowMinor, slab: c.slabMinor, attendance: attendance.map((d) => d.amountMinor) });
+    return [`Contract ${f(c.monthlyMinor)}, this payslip ${f(c.paidNowMinor)} → ${f(r.onSlip)} on the slab`,
+      ...(attendance.length ? [`${attendance.map((d) => d.label).join(", ")}: ${f(r.hrAttendance)} → ${f(r.slabAttendance)}`] : [])];
+  };
+  const was = (c: (typeof checks)[number], cur: string) =>
+    `worked out again: HR changed the payslip${c.paidThenMinor !== null && c.paidThenMinor !== undefined ? ` (it paid ${formatMinor(c.paidThenMinor, cur)})` : ""}`;
+
+  if (open) {
+    // Before approval: their slab items come off and one worked out on the payslip as it is now goes on — as a pull.
+    for (const c of checks) {
+      for (const a of run.adjustments.filter((x) => x.source === "crm_slab" && String(x.lineId) === String(c.lineId))) {
+        await hrmsClient.removeAdjustment(run.hrmsOrgId, run.period, a.externalId);
+        run.adjustments.splice(run.adjustments.findIndex((x) => x.externalId === a.externalId), 1);
+      }
+    }
+    recalculate(run as unknown as RecalcRun);
+    await run.save();
+    const staged: Array<{ externalId: string; employeeId: string; kind: "payment" | "deduction"; label: string; amount: number; notes?: string }> = [];
+    for (const c of checks) {
+      if (c.shouldBeMinor === 0) continue;
+      const line = run.lines.find((l) => String(l._id) === String(c.lineId))!;
+      const cur = (line.currency || run.currency || "AED").toUpperCase();
+      const lineId = String(line._id);
+      const externalId = makeExternalId(run.runNumber, lineId, nextSeq(run, lineId));
+      const kind = c.shouldBeMinor > 0 ? "addition" : "deduction";
+      const amountMinor = Math.abs(c.shouldBeMinor);
+      const notes = [...working(c, line, cur), was(c, cur)].join("; ").slice(0, 500);
+      run.adjustments.push({
+        externalId, hrmsEmployeeId: line.hrmsEmployeeId, lineId: line._id, kind, source: "crm_slab", label: c.label, amountMinor, notes,
+        commissionRecordIds: [], crmPayoutIds: [], crm: c.crm, slabBasis: { monthlyMinor: c.monthlyMinor, paidMinor: c.paidNowMinor, slabMinor: c.slabMinor },
+        recoveredMinor: kind === "addition" ? amountMinor : 0, outstandingMinor: 0, syncedAt: null, createdById: oid(actor.userId), createdByName: user?.name ?? "",
+      } as never);
+      staged.push({ externalId, employeeId: line.hrmsEmployeeId, kind: kind === "addition" ? "payment" : "deduction", label: c.label, amount: amountMinor / 100, notes });
+    }
+    const done = new Set(checks.map((c) => String(c.lineId)));
+    run.slabChecks = (run.slabChecks ?? []).filter((c) => !done.has(String(c.lineId))) as never;
+    let outcomes: HrmsAdjustmentOutcome[] = [];
+    if (staged.length) {
+      outcomes = (await hrmsClient.applyAdjustments(run.hrmsOrgId, run.period, staged)).outcomes;
+      absorbOutcomes(run, outcomes);
+      recalculate(run as unknown as RecalcRun);
+    }
+    await syncLinesQuietly(run, checks.map((c) => nameToEmployee(run, c.lineId)));
+    await run.save();
+    return {
+      corrected: checks.length, held: [] as string[],
+      message: `${checks.length} salary slab(s) worked out again on the payslip HR changed: ${checks.map((c) => nameOfLine(run, c.lineId)).join(", ")}.`,
+      ...summariseOutcomes(run, outcomes),
+    };
+  }
+
+  // After approval: the difference as a correction, through Add or deduct's own path; somebody it would take below what
+  // they have been paid keeps theirs.
+  const held: string[] = [];
+  const items: NewItem[] = [];
+  for (const c of checks) {
+    const line = run.lines.find((l) => String(l._id) === String(c.lineId));
+    if (!line) continue;
+    const cur = (line.currency || run.currency || "AED").toUpperCase();
+    if (c.gapMinor < 0 && line.amountPaidMinor > 0 && line.payableMinor + c.gapMinor < line.amountPaidMinor) {
+      held.push(`${line.name} (${formatMinor(-c.gapMinor, cur)} too much — already paid; take it off next month's payroll)`);
+      continue;
+    }
+    items.push({
+      line, kind: c.gapMinor > 0 ? "addition" : "deduction", label: correctionLabel(c.label), amountMinor: Math.abs(c.gapMinor), source: "crm_slab", crm: c.crm,
+      slabBasis: { monthlyMinor: c.monthlyMinor, paidMinor: c.paidNowMinor, slabMinor: c.slabMinor },
+      notes: [...working(c, line, cur), `${formatMinor(c.onRunMinor, cur)} on the run before, ${formatMinor(c.shouldBeMinor, cur)} now`, was(c, cur)].join("; ").slice(0, 500),
+    });
+  }
+  if (!items.length) {
+    await run.save();
+    return { corrected: 0, held, message: `Nothing corrected. Not corrected here: ${held.join(", ")}.` };
+  }
+  const result = await addItems(orgId, run, items, actor);
+  return {
+    corrected: items.length, held,
+    message: [`${items.length} salary slab(s) corrected: ${items.map((i) => i.line.name).join(", ")}.`, ...(held.length ? [`Not corrected here: ${held.join(", ")}.`] : [])].join(" "),
+    ...result,
+  };
+}
+
+const nameToEmployee = (run: PayrollRunDoc, lineId: unknown) => run.lines.find((l) => String(l._id) === String(lineId))?.hrmsEmployeeId ?? "";
 
 export interface AddAdjustmentInput {
   lineId: string;
@@ -236,6 +420,25 @@ export async function addAdjustments(
   requireHrmsRun(run, "an addition or deduction written to the HRMS payslip");
   requireAdjustable(run);
   if (!inputs.length) throw new AppError("VALIDATION_ERROR", "Nothing to add");
+  const items: NewItem[] = inputs.map((input) => {
+    const line = run.lines.find((l) => String(l._id) === input.lineId);
+    if (!line) throw new AppError("NOT_FOUND", `No such person on this run: ${input.lineId}`);
+    return { line, kind: input.kind, label: input.label, amountMinor: input.amountMinor, notes: input.notes, source: "manual" };
+  });
+  return addItems(orgId, run, items, actor);
+}
+
+/** One item accounts put on somebody's payslip: typed (Add or deduct), or a salary slab correction (2026-12-04). */
+type NewItem = {
+  line: RunLineDoc; kind: "addition" | "deduction"; label: string; amountMinor: number; notes?: string;
+  source: "manual" | "crm_slab"; crm?: string; slabBasis?: SlabBasis;
+};
+
+/**
+ * Put these items on the run and on the payslips in HRMS — before approval or after it, never taking somebody below
+ * what they have been paid. The run is loaded and checked by the caller.
+ */
+async function addItems(orgId: string, run: LoadedRun, items: NewItem[], actor: { userId: string }) {
   const afterApproval = STATUSES_OPEN_AFTER_APPROVAL.includes(run.status);
 
   const user = await User.findById(oid(actor.userId)).select("name").lean();
@@ -243,26 +446,27 @@ export async function addAdjustments(
   // What these items do to each person's pay, so somebody paid in part is checked against all of theirs at once.
   const change = new Map<string, number>();
 
-  for (const input of inputs) {
-    const line = run.lines.find((l) => String(l._id) === input.lineId);
-    if (!line) throw new AppError("NOT_FOUND", `No such person on this run: ${input.lineId}`);
+  for (const input of items) {
+    const line = input.line;
+    const lineId = String(line._id);
     if (input.amountMinor <= 0) throw new AppError("VALIDATION_ERROR", `"${input.label}" must be a positive amount`);
-    const moved = (change.get(input.lineId) ?? 0) + (input.kind === "addition" ? input.amountMinor : -input.amountMinor);
-    change.set(input.lineId, moved);
+    const moved = (change.get(lineId) ?? 0) + (input.kind === "addition" ? input.amountMinor : -input.amountMinor);
+    change.set(lineId, moved);
     requireNotOverpaid(run, line, line.payableMinor + moved, "a deduction");
 
-    const externalId = makeExternalId(run.runNumber, String(line._id), nextSeq(run, input.lineId));
+    const externalId = makeExternalId(run.runNumber, lineId, nextSeq(run, lineId));
 
     run.adjustments.push({
       externalId,
       hrmsEmployeeId: line.hrmsEmployeeId,
       lineId: line._id,
       kind: input.kind,
-      source: "manual",
+      source: input.source,
       label: input.label,
       amountMinor: input.amountMinor,
       notes: input.notes ?? "",
       commissionRecordIds: [],
+      ...(input.source === "crm_slab" ? { crm: input.crm ?? "", ...(input.slabBasis ? { slabBasis: input.slabBasis } : {}) } : {}),
       recoveredMinor: input.kind === "addition" ? input.amountMinor : 0,
       outstandingMinor: 0,
       syncedAt: null,
@@ -629,7 +833,7 @@ export async function pullSlabSalaries(orgId: string, runId: string, actor: { us
     organizationId: oid(orgId), hrmsOrgId: run.hrmsOrgId, email: { $in: [...byEmail.keys()] }, hrmsEmployeeId: { $in: run.lines.map((l) => l.hrmsEmployeeId) },
   }).lean() : [];
 
-  type Want = { line: (typeof run.lines)[number]; crm: string; kind: "addition" | "deduction"; amountMinor: number; label: string; notes: string };
+  type Want = { line: (typeof run.lines)[number]; crm: string; kind: "addition" | "deduction"; amountMinor: number; label: string; notes: string; basis: SlabBasis };
   const wanted = new Map<string, Want | null>();
   const missed: string[] = [];
   for (const e of employees) {
@@ -651,6 +855,7 @@ export async function pullSlabSalaries(orgId: string, runId: string, actor: { us
       label: `Salary slab — ${p.crmName} ${p.level}, ${f(slab)}`,
       notes: [`Contract ${f(monthly)}, this payslip ${f(paid)} → ${f(onSlip)} on the slab`,
         ...(attendance.length ? [`${attendance.map((d) => d.label).join(", ")}: ${f(hrAttendance)} → ${f(slabAttendance)}`] : [])].join("; ").slice(0, 500),
+      basis: { monthlyMinor: monthly, paidMinor: paid, slabMinor: slab },
     });
   }
 
@@ -679,7 +884,7 @@ export async function pullSlabSalaries(orgId: string, runId: string, actor: { us
     const externalId = makeExternalId(run.runNumber, lineId, nextSeq(run, lineId));
     run.adjustments.push({
       externalId, hrmsEmployeeId: w.line.hrmsEmployeeId, lineId: w.line._id, kind: w.kind, source: "crm_slab", label: w.label, amountMinor: w.amountMinor,
-      notes: w.notes, commissionRecordIds: [], crmPayoutIds: [], crm: w.crm,
+      notes: w.notes, commissionRecordIds: [], crmPayoutIds: [], crm: w.crm, slabBasis: w.basis,
       recoveredMinor: w.kind === "addition" ? w.amountMinor : 0, outstandingMinor: 0, syncedAt: null, createdById: oid(actor.userId), createdByName: user?.name ?? "",
     } as never);
     staged.push({ externalId, employeeId: w.line.hrmsEmployeeId, kind: w.kind === "addition" ? "payment" : "deduction", label: w.label, amount: w.amountMinor / 100, notes: w.notes });
@@ -690,8 +895,10 @@ export async function pullSlabSalaries(orgId: string, runId: string, actor: { us
     absorbOutcomes(run, outcomes);
     recalculate(run as unknown as RecalcRun);
     await syncLinesQuietly(run, [...new Set(outcomes.map((o) => o.employeeId))]);
-    await run.save();
   }
+  // Worked out just now on the same payslips, so nobody should be out of step — unless an item was kept as it was.
+  run.slabChecks = slabChecksFor(run, batch) as never;
+  await run.save();
 
   const notes = [
     ...(missed.length ? [`On a CRM salary slab but not put on it here: ${missed.join(", ")}.`] : []),
@@ -783,6 +990,11 @@ export async function removeAdjustment(orgId: string, runId: string, externalId:
   run.adjustments.splice(index, 1);
   recalculate(run as unknown as RecalcRun);
   if (line) await syncLinesQuietly(run, [line.hrmsEmployeeId]);
+  // Somebody with no salary slab left on the run has none out of step.
+  const slabbed = new Set(run.adjustments.filter((a) => a.source === "crm_slab").map((a) => String(a.lineId)));
+  if ((run.slabChecks ?? []).some((c) => !slabbed.has(String(c.lineId)))) {
+    run.slabChecks = (run.slabChecks ?? []).filter((c) => slabbed.has(String(c.lineId))) as never;
+  }
   if (line) await afterPayChange(orgId, run, [String(line._id)]);
   await run.save();
   return { message: "Adjustment removed", externalId };

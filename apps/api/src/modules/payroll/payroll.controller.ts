@@ -56,6 +56,11 @@ export const pullSlabSalaries = asyncHandler(async (req: Request, res: Response)
 });
 
 /** Undo a pull (2026-12-04): everything it put on the run comes off. */
+export const correctSlabs = asyncHandler(async (req: Request, res: Response) => {
+  const { lineIds } = (req.body ?? {}) as { lineIds?: string[] };
+  ok(res, await adjustments.correctSlabs(orgId(req), req.params.id!, { userId: req.auth!.userId }, lineIds));
+});
+
 export const undoPull = asyncHandler(async (req: Request, res: Response) => {
   ok(res, await adjustments.undoPull(orgId(req), req.params.id!, (req.body as { what: adjustments.PullKind }).what));
 });
@@ -150,5 +155,5 @@ export const deleteManualRun = asyncHandler(async (req: Request, res: Response) 
 });
 
 export const refreshLines = asyncHandler(async (req: Request, res: Response) => {
-  ok(res, await adjustments.refreshLinesFromHrms(orgId(req), req.params.id!));
+  ok(res, await adjustments.refreshLinesFromHrms(orgId(req), req.params.id!, { userId: req.auth!.userId }));
 });

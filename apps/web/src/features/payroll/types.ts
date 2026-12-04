@@ -150,6 +150,11 @@ export interface RunDetail {
   byCurrency: RunCurrencyTotals[];
   lines: RunLine[];
   adjustments: RunAdjustment[];
+  /**
+   * Salary slab items no longer matching the payslip as HR has it now (2026-12-04), as last worked out on a refresh.
+   * Absent from an older API.
+   */
+  slabChecks?: SlabCheck[];
   payments: RunPayment[];
   importedAt: string | null;
   importedByName: string;
@@ -167,6 +172,28 @@ export interface RunCurrencyTotals {
   amountPaidMinor: number;
   /** Payable less paid. Absent from an older API. */
   balanceMinor?: number;
+}
+
+/** One person whose salary slab was worked out on a payslip HR has since changed (2026-12-04). */
+export interface SlabCheck {
+  lineId: string;
+  name: string;
+  employeeCode: string;
+  currency: string;
+  label: string;
+  slabMinor: number;
+  monthlyMinor: number;
+  /** What the payslip paid of the contract when the slab was worked out; null if it can't be read. */
+  paidThenMinor: number | null;
+  paidNowMinor: number;
+  /** Their slab items together now (a deduction counts against). */
+  onRunMinor: number;
+  shouldBeMinor: number;
+  /** What Correct slab adds (or, below nought, takes off). */
+  gapMinor: number;
+  /** Set when correcting would take them below what they have been paid: take it off next month's payroll. */
+  heldMinor: number;
+  checkedAt: string | null;
 }
 
 export interface RunAdjustment {

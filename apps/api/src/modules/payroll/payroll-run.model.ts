@@ -139,8 +139,44 @@ const payrollAdjustmentSchema = new Schema(
     createdByName: { type: String, default: "" },
     /** Added once the run was approved (the user, 2026-11-04: "edit this payroll after the approve also"). */
     afterApproval: { type: Boolean, default: false },
+    /**
+     * A "crm_slab" item's working (2026-12-04): the contract, how much of it the payslip paid when the item was worked
+     * out, and the slab — so a payslip HR changes afterwards can be told from the one the item was worked out on.
+     * Absent on items from before, whose working is only in their label and notes (slab.ts basisFromWords).
+     */
+    slabBasis: {
+      type: new Schema(
+        { monthlyMinor: { type: Number, required: true }, paidMinor: { type: Number, required: true }, slabMinor: { type: Number, required: true } },
+        { _id: false },
+      ),
+      default: undefined,
+    },
   },
   { _id: true, timestamps: { createdAt: true, updatedAt: false } },
+);
+
+/**
+ * Somebody whose salary slab items no longer match their payslip (2026-12-04): HR changed the payslip after the slab
+ * was worked out. Worked out again each time finance reads the payslips from HRMS; only the ones out of step are kept.
+ */
+const slabCheckSchema = new Schema(
+  {
+    lineId: { type: Schema.Types.ObjectId, required: true },
+    /** The slab item's label, for the correction's. */
+    label: { type: String, required: true },
+    crm: { type: String, default: "" },
+    slabMinor: { type: Number, required: true },
+    monthlyMinor: { type: Number, required: true },
+    /** What the payslip paid of the contract when the slab was worked out; null when an old item doesn't say. */
+    paidThenMinor: { type: Number, default: null },
+    paidNowMinor: { type: Number, required: true },
+    /** What their slab items come to now, signed; what they should; the difference. */
+    onRunMinor: { type: Number, required: true },
+    shouldBeMinor: { type: Number, required: true },
+    gapMinor: { type: Number, required: true },
+    checkedAt: { type: Date, default: Date.now },
+  },
+  { _id: false },
 );
 
 /**
@@ -251,6 +287,7 @@ const payrollRunSchema = new Schema(
      * Payments taken off the books entirely (2026-11-04: deleting the expense a payroll payment posted) — what they
      * were, kept so the run says what happened and a payment number is never handed out twice.
      */
+    slabChecks: { type: [slabCheckSchema], default: [] },
     deletedPayments: {
       type: [
         new Schema(

@@ -108,6 +108,23 @@ export function usePullSlabSalaries(runId: string) {
   });
 }
 
+export type PullKind = "commission" | "cs_commission" | "slabs";
+
+/** Undo a pull (2026-12-04): every line it put on the run comes off, and the commission is free to pull or pay again. */
+export function useUndoPull(runId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (what: PullKind) =>
+      api.post<{ removed: number; skipped: string[]; message: string }>(`payroll/runs/${runId}/pulls/undo`, { what }),
+    // Whatever came off before a failure is off: the run is read again either way.
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: [...KEY, "runs", runId] });
+      void qc.invalidateQueries({ queryKey: ["cs-commission"] });
+      void qc.invalidateQueries({ queryKey: ["crm-commission"] });
+    },
+  });
+}
+
 export function useRemoveAdjustment(runId: string) {
   const qc = useQueryClient();
   return useMutation({

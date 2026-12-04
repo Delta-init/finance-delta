@@ -290,6 +290,31 @@ async function main() {
   const csMine = await CsCommissionPayout.findOne({ key: `bonus:${seed.month}:cs-aisha` }).lean();
   check("…on this run, still approved", csMine?.state === "approved" && csMine.payrollRunNumber === (await payroll.getRun(orgId, runId)).runNumber
     && !(await CsCommissionPayout.findOne({ key: "deposit:2099-Q1:cs-aisha" }).lean())?.payrollRunId);
+  // Undo a pull (2026-12-04): everything that pull put on the run comes off — the payslip, the run, the claim — and
+  // pulling again brings back exactly what was there.
+  {
+    const before = await payroll.getRun(orgId, runId);
+    const sig = (r: typeof before) => r.adjustments.filter((x) => x.source !== "manual").map((x) => `${x.source}:${x.lineId}:${x.amountMinor}`).sort().join("|");
+    const commissionLines = before.adjustments.filter((x) => x.source === "commission" || x.source === "crm_commission").length;
+    const undoCs = await adjustments.undoPull(orgId, runId, "cs_commission");
+    const afterCs = await payroll.getRun(orgId, runId);
+    const csFreed = await CsCommissionPayout.findOne({ key: `bonus:${seed.month}:cs-aisha` }).lean();
+    check("Undo CS commission: its one line off the run, the payout approved and on no run again", undoCs.removed === 1
+      && !afterCs.adjustments.some((x) => x.source === "cs_commission") && csFreed?.state === "approved" && !csFreed.payrollRunId
+      && afterCs.totals.payableMinor === before.totals.payableMinor - 367_00, undoCs.message);
+    check("…the earned commission left alone", afterCs.adjustments.filter((x) => x.source === "commission" || x.source === "crm_commission").length === commissionLines);
+    check("…undone again: nothing to take off", (await adjustments.undoPull(orgId, runId, "cs_commission")).removed === 0);
+    const undoCommission = await adjustments.undoPull(orgId, runId, "commission");
+    const afterBoth = await payroll.getRun(orgId, runId);
+    check("Undo earned commission: every commission line off, finance's and the CRMs'", commissionLines > 0 && undoCommission.removed === commissionLines
+      && !afterBoth.adjustments.some((x) => x.source === "commission" || x.source === "crm_commission"), undoCommission.message);
+    check("…nothing of it left claimed for this run", (await CommissionRecord.countDocuments({ payrollRunId: before.id })) === 0
+      && (await CrmCommissionPayout.countDocuments({ payrollRunId: before.id })) === 0);
+    await adjustments.pullCommissions(orgId, runId, actor);
+    await adjustments.pullCsCommission(orgId, runId, actor);
+    const back = await payroll.getRun(orgId, runId);
+    check("…pulled again: the run is as it was", sig(back) === sig(before) && back.totals.payableMinor === before.totals.payableMinor, `${sig(back)} vs ${sig(before)}`);
+  }
   // The CRM salary slabs (2026-11-01): Aisha's contract is 12,000; HR sent a whole month, no days off.
   const onSlab = (salary: number, more: object[] = []) => [
     { crm: "delta", crmName: "Sales CRM", userId: "crm-aisha", name: "Aisha", email: "E2E001@e2e.local", role: "sales", level: "A", salary, currency: "AED", percent: 100, earned: 230, payable: 230 },

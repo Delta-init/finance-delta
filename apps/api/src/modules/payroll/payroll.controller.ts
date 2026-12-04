@@ -55,6 +55,11 @@ export const pullSlabSalaries = asyncHandler(async (req: Request, res: Response)
   ok(res, await adjustments.pullSlabSalaries(orgId(req), req.params.id!, { userId: req.auth!.userId }));
 });
 
+/** Undo a pull (2026-12-04): everything it put on the run comes off. */
+export const undoPull = asyncHandler(async (req: Request, res: Response) => {
+  ok(res, await adjustments.undoPull(orgId(req), req.params.id!, (req.body as { what: adjustments.PullKind }).what));
+});
+
 export const removeAdjustment = asyncHandler(async (req: Request, res: Response) => {
   ok(res, await adjustments.removeAdjustment(orgId(req), req.params.id!, req.params.externalId!));
 });

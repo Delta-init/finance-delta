@@ -52,7 +52,11 @@ export interface ExportSheet<T> { title: string; rows: T[]; total?: boolean }
  * Several sheets in one Excel file (2026-10-30: the payroll run as Dubai, India and All). Each sheet has the same
  * columns; a total row, when asked for, sums the columns whose every value is a number and labels the first.
  */
-export function exportSheetsToExcel<T>(filename: string, columns: ExportColumn<T>[], sheets: ExportSheet<T>[]): void {
+export function exportSheetsToExcel<T>(
+  filename: string, columns: ExportColumn<T>[], sheets: ExportSheet<T>[],
+  /** Sheets after those, each with its own columns: the first row is its headers (2026-12-04: the payroll run's every line). */
+  extra: { title: string; rows: Array<Array<string | number>> }[] = [],
+): void {
   const wb = XLSX.utils.book_new();
   for (const sheet of sheets) {
     const { headers, body } = matrix(columns, sheet.rows);
@@ -64,6 +68,14 @@ export function exportSheetsToExcel<T>(filename: string, columns: ExportColumn<T
     }
     const ws = XLSX.utils.aoa_to_sheet([headers, ...body]);
     ws["!cols"] = headers.map((h) => ({ wch: Math.max(12, Math.min(40, h.length + 4)) }));
+    XLSX.utils.book_append_sheet(wb, ws, sheet.title.replace(/[\\/?*[\]:]/g, " ").slice(0, 31) || "Sheet");
+  }
+  for (const sheet of extra) {
+    if (sheet.rows.length < 2) continue;
+    const ws = XLSX.utils.aoa_to_sheet(sheet.rows);
+    ws["!cols"] = sheet.rows[0]!.map((_, i) => ({
+      wch: Math.max(12, Math.min(50, ...sheet.rows.map((r) => String(r[i] ?? "").length + 2))),
+    }));
     XLSX.utils.book_append_sheet(wb, ws, sheet.title.replace(/[\\/?*[\]:]/g, " ").slice(0, 31) || "Sheet");
   }
   XLSX.writeFile(wb, filename.endsWith(".xlsx") ? filename : `${filename}.xlsx`);

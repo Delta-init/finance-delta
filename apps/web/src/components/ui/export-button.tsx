@@ -37,9 +37,11 @@ interface ExportButtonProps<T> {
   fetchRows?: () => Promise<T[]>;
   /** Excel only: split the rows over several sheets (the payroll run's Dubai / India / All). Left out: one sheet. */
   excelSheets?: (rows: T[]) => ExportSheet<T>[];
+  /** Excel only, with `excelSheets`: more sheets after those, each with its own columns — its first row the headers. */
+  excelExtraSheets?: (rows: T[]) => { title: string; rows: Array<Array<string | number>> }[];
 }
 
-export function ExportButton<T>({ resource, params, columns, filename, title, disabled, size = "sm", formats = ["excel", "pdf"], fetchRows, excelSheets }: ExportButtonProps<T>) {
+export function ExportButton<T>({ resource, params, columns, filename, title, disabled, size = "sm", formats = ["excel", "pdf"], fetchRows, excelSheets, excelExtraSheets }: ExportButtonProps<T>) {
   const [busy, setBusy] = useState<null | ExportFormat>(null);
   const [open, setOpen] = useState(false);
 
@@ -51,7 +53,7 @@ export function ExportButton<T>({ resource, params, columns, filename, title, di
         toast.error("Nothing to export for the current filters");
         return;
       }
-      if (kind === "excel" && excelSheets) exportSheetsToExcel(filename, columns, excelSheets(rows));
+      if (kind === "excel" && excelSheets) exportSheetsToExcel(filename, columns, excelSheets(rows), excelExtraSheets?.(rows));
       else if (kind === "excel") exportToExcel(filename, title, columns, rows);
       else if (kind === "csv") exportToCsv(filename, columns, rows);
       else exportToPdf(title, filename, columns, rows);

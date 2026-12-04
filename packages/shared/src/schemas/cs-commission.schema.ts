@@ -40,7 +40,12 @@ const periodFits = (v: { kind: CsCommissionKind; period: string }, ctx: z.Refine
   }
 };
 
-export const approveCsCommissionSchema = z.object({ ...who, note: z.string().trim().max(500).optional().default("") }).superRefine(periodFits);
+/** reason (2026-12-04): approving while the CS Portal's broker admin / academic head have not — finance's release, kept there. */
+export const approveCsCommissionSchema = z.object({
+  ...who,
+  note: z.string().trim().max(500).optional().default(""),
+  reason: z.string().trim().max(300).optional().default(""),
+}).superRefine(periodFits);
 export type ApproveCsCommissionInput = z.infer<typeof approveCsCommissionSchema>;
 
 export const revokeCsCommissionSchema = z.object(who).superRefine(periodFits);

@@ -229,7 +229,9 @@ export async function csCommissionPeriod(orgId: string, userId: string, permissi
 
 /**
  * A manager approves a CS's period: the CS Portal's Finance step (their credits released there), then the amount
- * frozen here. Only once the broker admin and academic head have approved it there — or a Super Admin released it.
+ * frozen here. Once the broker admin and academic head have approved it there — or a Super Admin released it — or,
+ * with a reason, before them (the user, 2026-12-04: "we need approve option so it can pull on the payroll"): released
+ * there as finance's, the reason kept on the release, and the approved amount then pulled into payroll.
  */
 export async function approveCsCommission(orgId: string, userId: string, isSuperAdmin: boolean, input: ApproveCsCommissionInput, early?: { reason: string }) {
   if (!isSuperAdmin && !(await isManager(orgId, userId))) throw new AppError("FORBIDDEN", "Only somebody tagged Manager approves commission");
@@ -245,9 +247,12 @@ export async function approveCsCommission(orgId: string, userId: string, isSuper
       // academic head cannot approve an open period, so finance's approval is the one there is — released there as
       // finance's, with the reason their counting was stopped. Anybody else waits for them as before.
       if (early || !(err instanceof CsCommissionRefusedError) || err.code !== "NOT_READY") throw err;
+      if (input.reason) return ask({ reason: input.reason });
       const list = await portalCsCommission(input.kind, input.period);
       const person = list.people.find((x) => x.recipient_id === input.recipientId);
-      if (list.ended || !person?.stopped) throw err;
+      if (list.ended || !person?.stopped) {
+        throw new CsCommissionRefusedError(`${err.message} Give a reason to approve it before them.`.trim(), 409, "NOT_READY");
+      }
       return ask({ reason: `Commission counting stopped — ${person.stopped.reason}`.slice(0, 300) });
     }
   });
@@ -270,7 +275,7 @@ export async function approveCsCommission(orgId: string, userId: string, isSuper
       recipientId: input.recipientId, personName: done.name, email: done.email, location: done.location, currency,
       amountMinor, amountUsd: done.total_usd, creditIds: done.credit_ids, state: "approved",
       ...(adjustments.length ? { baseMinor, adjustments } : {}),
-      approvedById: new Types.ObjectId(userId), approvedByName: by, approvedAt: new Date(), approvalNote: input.note ?? "",
+      approvedById: new Types.ObjectId(userId), approvedByName: by, approvedAt: new Date(), approvalNote: input.note || input.reason || "",
       beforePortal: done.finance_override === true,
     });
   } catch (err) {
@@ -409,7 +414,7 @@ export async function recordCsCommissionPayment(orgId: string, userId: string, i
   const { reason, ...pay } = input;
   let approvedHere = false;
   if (!existing) {
-    await approveCsCommission(orgId, userId, isSuperAdmin, { kind: input.kind, period: input.period, recipientId: input.recipientId, note: reason },
+    await approveCsCommission(orgId, userId, isSuperAdmin, { kind: input.kind, period: input.period, recipientId: input.recipientId, note: reason, reason: "" },
       { reason: reason || "" });
     approvedHere = true;
   }

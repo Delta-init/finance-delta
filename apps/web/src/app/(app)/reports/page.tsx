@@ -12,6 +12,7 @@ import {
   FileBarChart,
   ChevronRight,
   Wallet,
+  Users,
   type LucideIcon,
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
@@ -53,6 +54,20 @@ const CATEGORIES: ReportCategory[] = [
       "Invoiced less credit notes, or collected",
       "By salesperson, department, course, customer",
       "By CRM, academy, payment method, bank account",
+    ],
+  },
+  // The sales teams (2026-12-05: "team wise report, same as Remote has"): the Revenue report, counted by team.
+  {
+    href: "/reports/revenue?by=team",
+    icon: Users,
+    iconBg: "bg-primary/10",
+    iconColor: "text-primary",
+    title: "Team report",
+    description: "Revenue by sales team, each team opening into its salespeople.",
+    reports: [
+      "Invoiced, collected and still owed per team",
+      "A team opens into its salespeople",
+      "Filter by team, CRM, course, period; export",
     ],
   },
   {

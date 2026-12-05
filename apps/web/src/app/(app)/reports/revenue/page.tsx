@@ -7,11 +7,11 @@ import { AnalysisReportView, type AnalysisConfig } from "@/features/reports/Anal
 const CONFIG: AnalysisConfig = {
   kind: "revenue",
   title: "Revenue report",
-  description: "Invoiced less credit notes, or collected — by salesperson, department, course, customer, CRM, academy and more.",
+  description: "Invoiced less credit notes, or collected — by salesperson, team, department, course, customer, CRM, academy and more.",
   icon: TrendingUp,
   bases: [{ key: "invoiced", label: "Invoiced" }, { key: "collected", label: "Collected" }],
-  groupBys: ["salesperson", "department", "course", "customer", "crm", "academy", "method", "bank", "status", "month"],
-  filters: ["salesperson", "department", "course", "customer", "crm", "academy", "method", "bank", "status"],
+  groupBys: ["salesperson", "department", "course", "customer", "crm", "team", "academy", "method", "bank", "status", "month"],
+  filters: ["salesperson", "department", "course", "customer", "crm", "team", "academy", "method", "bank", "status"],
   // A payment's method and bank mean nothing for an invoice.
   hidden: (basis) => (basis === "invoiced" ? ["method", "bank"] : []),
   cards: (r) => r.basis === "invoiced"

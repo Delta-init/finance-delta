@@ -149,6 +149,10 @@ function finish(
   if (q.groupBy === "category") {
     for (const g of groups) g.sub = group(shown.filter((r) => (r.dims.category ?? NONE) === g.key), "subcategory");
   }
+  // A team opens into its salespeople, as a team does in the Remote CRM's own report (2026-12-05).
+  if (q.groupBy === "team") {
+    for (const g of groups) g.sub = group(shown.filter((r) => (r.dims.team ?? NONE) === g.key), "teamSalesperson");
+  }
   const months = group(shown, "month").map((g) => ({ month: g.key, amountMinor: g.amountMinor, count: g.count })).sort((a, b) => a.month.localeCompare(b.month));
 
   shown.sort((a, b) => b.date.localeCompare(a.date) || b.amountMinor - a.amountMinor);
@@ -241,7 +245,7 @@ export async function getExpenseAnalysis(orgId: string, q: AnalysisQuery): Promi
 }
 const EXPENSE_DIMENSION_KEYS: readonly ExpenseDimension[] = ["category", "subcategory", "employee", "submittedBy", "department", "method", "bank", "source", "status", "paid", "month"];
 
-const REVENUE_DIMENSION_KEYS: readonly RevenueDimension[] = ["salesperson", "department", "course", "customer", "crm", "academy", "method", "bank", "status", "month"];
+const REVENUE_DIMENSION_KEYS: readonly RevenueDimension[] = ["salesperson", "department", "course", "customer", "crm", "team", "academy", "method", "bank", "status", "month"];
 const INVOICE_STATUS: Record<string, string> = { paid: "Paid", partial: "Part paid", sent: "Not paid", viewed: "Not paid", overdue: "Overdue" };
 
 /** Between a CRM's key and its team in the Revenue report's CRM list (2026-11-30): "remote|team:AI Academy". */
@@ -258,6 +262,20 @@ function crmTeamOf(inv: any): { key: string; name: string } {
   const team = String(inv.enrolment?.team ?? "").trim();
   return team ? { key: `remote${TEAM_SEP}${team}`, name: `${crm.name} — ${team}` } : { key: `remote${TEAM_SEP}`, name: `${crm.name} — no team` };
 }
+
+/**
+ * The sales team a sale belongs to (the user, 2026-12-05: "team wise report in finance, same as Remote has, with a
+ * filter"): the team the lead was in at the close, as its CRM sent it. Two CRMs can each have a "Team A", so the key
+ * carries the CRM. A CRM sale with no team is its CRM's "no team"; a sale typed in finance has none at all.
+ */
+export function teamOf(inv: any): { key: string; name: string } {
+  const crm = crmOf(inv);
+  const team = String(inv.enrolment?.team ?? "").trim();
+  if (team) return { key: `${crm.key}${TEAM_SEP}${team}`, name: `${team} · ${crm.name}` };
+  return enrolmentCrm(inv.enrolment?.crm, inv.external?.source) ? { key: `${crm.key}${TEAM_SEP}`, name: `No team · ${crm.name}` } : { key: NONE, name: "No team" };
+}
+/** A team's salesperson, as one key: somebody who sold in two teams is a row under each. Never offered as a dimension. */
+export const TEAM_PERSON = "teamSalesperson";
 
 /** Which CRM an invoice came from — or typed in finance. */
 export function crmOf(inv: any): { key: string; name: string } {
@@ -464,6 +482,7 @@ async function revenueRecords(orgId: string, q: AnalysisQuery, names: Names, dep
     const sp = inv.salespersonId ? String(inv.salespersonId) : NONE;
     const dept = deptOf.get(sp) ?? NONE;
     const crm = crmTeamOf(inv);
+    const team = teamOf(inv);
     const course = String(inv.enrolment?.course || inv.lineItems?.[0]?.description || "").trim();
     const academy = (ACADEMIES as readonly string[]).includes(inv.enrolment?.academy) ? inv.enrolment.academy : NONE;
     return {
@@ -472,6 +491,8 @@ async function revenueRecords(orgId: string, q: AnalysisQuery, names: Names, dep
       course: names.set("course", course.toLowerCase() || NONE, course || "—"),
       customer: names.set("customer", inv.customerId ? String(inv.customerId) : NONE, inv.customerName || "—"),
       crm: names.set("crm", crm.key, crm.name),
+      team: names.set("team", team.key, team.name),
+      [TEAM_PERSON]: names.set(TEAM_PERSON, `${team.key}\u001e${sp}`, inv.salespersonName || "No salesperson"),
       academy: names.set("academy", academy, academy === "dubai" ? "Dubai" : academy === "bangalore" ? "Bangalore" : "Not said"),
       status: names.set("status", inv.status === "viewed" ? "sent" : String(inv.status), INVOICE_STATUS[inv.status] ?? String(inv.status)),
       month: names.set("month", date.slice(0, 7), monthName(date.slice(0, 7))),

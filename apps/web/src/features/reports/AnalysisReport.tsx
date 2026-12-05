@@ -299,13 +299,13 @@ export function AnalysisReportView({ config }: { config: AnalysisConfig }) {
                         <GroupRow g={g} total={total} currency={currency} cash={cash} foreign={!!foreignHead} other={other ? { currency: other.currency, label: otherLabel } : undefined} onOpen={() => setOpen({ g, dim: groupBy })}
                           expander={g.sub?.length ? (
                             <button type="button" onClick={(e) => { e.stopPropagation(); setExpanded(expanded === g.key ? null : g.key); }}
-                              className="text-foreground-subtle hover:text-foreground" aria-label="Subcategories">
+                              className="text-foreground-subtle hover:text-foreground" aria-label={groupBy === "team" ? "Salespeople" : "Subcategories"}>
                               {expanded === g.key ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                             </button>
                           ) : null} />
                         {expanded === g.key && g.sub?.map((s) => (
                           <GroupRow key={s.key} g={s} total={total} currency={currency} nested foreign={!!foreignHead} other={other ? { currency: other.currency, label: otherLabel } : undefined}
-                            onOpen={() => setOpen({ g: { ...s, name: `${g.name} › ${s.name}` }, dim: "subcategory" })} />
+                            onOpen={() => setOpen({ g: { ...s, name: `${g.name} › ${s.name}` }, dim: groupBy === "team" ? "teamSalesperson" : "subcategory" })} />
                         ))}
                       </Fragment>
                     ))}

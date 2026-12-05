@@ -194,13 +194,13 @@ export type DashboardBreakdown = {
  */
 export const EXPENSE_DIMENSIONS = ["category", "subcategory", "employee", "submittedBy", "department", "method", "bank", "source", "status", "paid", "month"] as const;
 export type ExpenseDimension = (typeof EXPENSE_DIMENSIONS)[number];
-export const REVENUE_DIMENSIONS = ["salesperson", "department", "course", "customer", "crm", "academy", "method", "bank", "status", "month"] as const;
+export const REVENUE_DIMENSIONS = ["salesperson", "department", "course", "customer", "crm", "team", "academy", "method", "bank", "status", "month"] as const;
 export type RevenueDimension = (typeof REVENUE_DIMENSIONS)[number];
 
 export const ANALYSIS_DIMENSION_LABELS: Record<ExpenseDimension | RevenueDimension, string> = {
   category: "Category", subcategory: "Subcategory", employee: "Employee", submittedBy: "Submitted by", department: "Department",
   method: "Payment method", bank: "Bank account", source: "Source", status: "Status", paid: "Paid or not", month: "Month",
-  salesperson: "Salesperson", course: "Course / product", customer: "Customer", crm: "CRM", academy: "Academy",
+  salesperson: "Salesperson", course: "Course / product", customer: "Customer", crm: "CRM", team: "Team", academy: "Academy",
 };
 
 export type AnalysisRecord = {
@@ -241,7 +241,7 @@ export type AnalysisGroup = {
   /** Its records' collected and still owed, when they carry them (revenue under Invoiced). */
   collectedMinor?: number;
   owedMinor?: number;
-  /** A category's subcategories, when grouped by category. */
+  /** A category's subcategories, when grouped by category — a team's salespeople, when grouped by team (2026-12-05). */
   sub?: AnalysisGroup[];
   /**
    * Revenue (2026-11-25): the same key's money in the other organization (Delta Banglore, in rupees) — shown beside,

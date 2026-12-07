@@ -100,6 +100,18 @@ export function usePullCsCommission(runId: string) {
   });
 }
 
+/** The mentors' approved meeting commission onto the run, on its own (2026-12-07). */
+export function usePullMentorCommission(runId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post<CommissionPullResult>(`payroll/runs/${runId}/mentor-commission/pull`, {}),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: [...KEY, "runs", runId] });
+      void qc.invalidateQueries({ queryKey: ["crm-commission"] });
+    },
+  });
+}
+
 export function usePullSlabSalaries(runId: string) {
   const qc = useQueryClient();
   return useMutation({
@@ -108,7 +120,7 @@ export function usePullSlabSalaries(runId: string) {
   });
 }
 
-export type PullKind = "commission" | "cs_commission" | "slabs";
+export type PullKind = "commission" | "cs_commission" | "mentor_commission" | "slabs";
 
 /** Undo a pull (2026-12-04): every line it put on the run comes off, and the commission is free to pull or pay again. */
 export function useUndoPull(runId: string) {

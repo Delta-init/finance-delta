@@ -269,6 +269,40 @@ async function main() {
   check("taken off the run: the CRM commission is free again", mine?.state === "approved" && !mine.payrollRunId, String(mine?.payrollRunNumber));
   const again = await adjustments.pullCommissions(orgId, runId, actor);
   check("…and pulled again: only it", again.pulled === 1, again.message);
+  // The mentors' meeting commission through payroll (2026-12-07): its own button. A mentor's payout is keyed by their
+  // email; Pull earned commission leaves it, somebody not on the run is named, Undo frees it for the page again.
+  {
+    const mentorPayout = (email: string, name: string, month: string, amountMinor: number) => ({
+      ...payout(email, name, month, amountMinor, "approved"), key: `mentors:${month}:${email}`, crm: "mentors", crmName: "Mentors",
+    });
+    await CrmCommissionPayout.insertMany([
+      mentorPayout("e2e001@e2e.local", "Aisha", seed.month, 85_00),
+      mentorPayout("ghost@e2e.local", "Ghost Mentor", seed.month, 45_00),
+      mentorPayout("e2e001@e2e.local", "Aisha", "2099-01", 999_00),
+    ]);
+    const before = await payroll.getRun(orgId, runId);
+    const left = await adjustments.pullCommissions(orgId, runId, actor);
+    check("Pull earned commission leaves the mentors' meeting commission to its own button", left.pulled === 0
+      && !(await payroll.getRun(orgId, runId)).adjustments.some((x) => x.source === "mentor_commission"), left.message);
+    const got = await adjustments.pullMentorCommission(orgId, runId, actor);
+    const after = await payroll.getRun(orgId, runId);
+    const item = after.adjustments.find((x) => x.source === "mentor_commission");
+    check("Pull mentor meeting commission: AED 85 on her line, named for the month; the month to come left", got.pulled === 1
+      && item?.amountMinor === 85_00 && /^Mentor meeting commission — /.test(item.label) && after.totals.payableMinor === before.totals.payableMinor + 85_00,
+      `${got.message} | ${item?.label}`);
+    check("…a mentor not on this run is named, not added", /Ghost Mentor/.test(got.message), got.message);
+    const held = await CrmCommissionPayout.findOne({ key: `mentors:${seed.month}:e2e001@e2e.local` }).lean();
+    check("…on this run, still approved; the others on no run", held?.state === "approved" && held.payrollRunNumber === after.runNumber
+      && (await CrmCommissionPayout.countDocuments({ crm: "mentors", payrollRunId: { $ne: null } })) === 1);
+    check("…pulled again: nothing more", (await adjustments.pullMentorCommission(orgId, runId, actor)).pulled === 0);
+    const undone = await adjustments.undoPull(orgId, runId, "mentor_commission");
+    const back = await payroll.getRun(orgId, runId);
+    const freed = await CrmCommissionPayout.findOne({ key: `mentors:${seed.month}:e2e001@e2e.local` }).lean();
+    check("Undo mentor meeting commission: off the run, approved and on no run again, the rest untouched", undone.removed === 1
+      && !back.adjustments.some((x) => x.source === "mentor_commission") && freed?.state === "approved" && !freed.payrollRunId
+      && back.totals.payableMinor === before.totals.payableMinor && back.adjustments.length === before.adjustments.length, undone.message);
+    await CrmCommissionPayout.deleteMany({ crm: "mentors" });
+  }
   // The CS Portal's commission through payroll (2026-11-03): a CS period approved on the CS commission page, found by
   // the CS's CS Portal email; one a later month ends isn't this run's.
   await CsCommissionPayout.insertMany([

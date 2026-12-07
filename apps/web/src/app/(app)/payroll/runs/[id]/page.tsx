@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft, Wallet, PauseCircle, TrendingUp, Plus, X, Info, Layers,
-  CheckCircle2, Banknote, Undo2, RefreshCw, AlertTriangle, Headset, Pencil, Trash2, Upload, UserPlus,
+  CheckCircle2, Banknote, Undo2, RefreshCw, AlertTriangle, Headset, GraduationCap, Pencil, Trash2, Upload, UserPlus,
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { Card } from "@/components/ui/card";
@@ -13,7 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { MoneyDisplay } from "@/components/ui/money";
 import {
-  usePayrollRun, useAddAdjustments, usePullCommissions, usePullCsCommission, usePullSlabSalaries, useRemoveAdjustment,
+  usePayrollRun, useAddAdjustments, usePullCommissions, usePullCsCommission, usePullMentorCommission, usePullSlabSalaries, useRemoveAdjustment,
   useApproveRun, useUnapproveRun, useReturnRun, usePayRun, useRetrySync, useReversePayment, useHoldLine,
   useRemoveManualLine, useDeleteManualRun, useUndoPull, useRefreshLines, useCorrectSlabs, type PullKind,
 } from "@/features/payroll/api";
@@ -160,6 +160,7 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
   const pullCommissions = usePullCommissions(id);
   const pullSlabs = usePullSlabSalaries(id);
   const pullCs = usePullCsCommission(id);
+  const pullMentors = usePullMentorCommission(id);
   // Undo a pull (2026-12-04): which one is being asked about, after a "sure?".
   const undoPull = useUndoPull(id);
   const refreshLines = useRefreshLines(id);
@@ -193,7 +194,7 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
 
   // What HRMS actually did, once it has told us. Adding money can move net pay
   // by a different amount, so this is shown rather than assumed.
-  const notes = addAdjustments.data?.notes ?? pullCommissions.data?.notes ?? pullCs.data?.notes ?? pullSlabs.data?.notes ?? [];
+  const notes = addAdjustments.data?.notes ?? pullCommissions.data?.notes ?? pullCs.data?.notes ?? pullMentors.data?.notes ?? pullSlabs.data?.notes ?? [];
 
   const lines = useMemo(() => {
     if (!run) return [];
@@ -297,6 +298,7 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
     slabs: { name: "salary slabs", ...pulled(["crm_slab"]) },
     commission: { name: "earned commission", ...pulled(["commission", "crm_commission"]) },
     cs_commission: { name: "CS commission", ...pulled(["cs_commission"]) },
+    mentor_commission: { name: "mentor meeting commission", ...pulled(["mentor_commission"]) },
   };
   const canUndo = openForAdjustment || adjustAfterApproval;
   const undoButton = (what: PullKind) => canUndo && UNDO[what].count > 0 && (
@@ -591,6 +593,19 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
             </Button>
           )}
           {undoButton("cs_commission")}
+          {/* The mentors' meeting commission (2026-12-07), its own button like the CS one: before approval and after. */}
+          {(openForAdjustment || adjustAfterApproval) && (
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={pullMentors.isPending}
+              onClick={() => pullMentors.mutate()}
+              title="Adds every mentor meeting commission approved on the CRM commission page, not yet paid, to the mentor's pay — matched by their email"
+            >
+              <GraduationCap className="mr-1.5 h-3.5 w-3.5" />Pull mentor meeting commission
+            </Button>
+          )}
+          {undoButton("mentor_commission")}
         </Card>
       )}
 
@@ -602,6 +617,9 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
       )}
       {pullCs.data && (
         <p className="text-sm text-foreground-muted">{pullCs.data.message}</p>
+      )}
+      {pullMentors.data && (
+        <p className="text-sm text-foreground-muted">{pullMentors.data.message}</p>
       )}
       {undoPull.data && (
         <p className="text-sm text-foreground-muted">{undoPull.data.message}</p>
@@ -617,9 +635,9 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
         pending={undoPull.isPending}
         onConfirm={() => undoingPull && undoPull.mutate(undoingPull, { onSettled: () => setUndoingPull(null) })}
       />
-      {(addAdjustments.isError || pullCommissions.isError || pullCs.isError || pullSlabs.isError || removeAdjustment.isError || undoPull.isError) && (
+      {(addAdjustments.isError || pullCommissions.isError || pullCs.isError || pullMentors.isError || pullSlabs.isError || removeAdjustment.isError || undoPull.isError) && (
         <Card className="border-danger/20 bg-danger/5 p-4 text-sm text-danger">
-          {((addAdjustments.error ?? pullCommissions.error ?? pullCs.error ?? pullSlabs.error ?? removeAdjustment.error ?? undoPull.error) as Error).message}
+          {((addAdjustments.error ?? pullCommissions.error ?? pullCs.error ?? pullMentors.error ?? pullSlabs.error ?? removeAdjustment.error ?? undoPull.error) as Error).message}
         </Card>
       )}
 
@@ -830,7 +848,7 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
             excelExtraSheets={(rows) => {
               const SOURCE: Record<string, string> = {
                 commission: "Commission", crm_commission: "CRM commission", cs_commission: "CS commission",
-                crm_slab: "Salary slab", manual: "By accounts",
+                mentor_commission: "Mentor meeting commission", crm_slab: "Salary slab", manual: "By accounts",
               };
               const out: Array<Array<string | number>> = [
                 ["Code", "Name", "Department", "Currency", "Type", "Line", "Amount", "Note"],
@@ -1072,6 +1090,9 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
                                     )}
                                     {a.source === "cs_commission" && (
                                       <Badge tone="primary" className="ml-2">CS commission</Badge>
+                                    )}
+                                    {a.source === "mentor_commission" && (
+                                      <Badge tone="primary" className="ml-2">Mentor commission</Badge>
                                     )}
                                     {a.afterApproval && (
                                       <Badge tone="warning" className="ml-2" title={`Added after approval${a.createdByName ? ` by ${a.createdByName}` : ""}${a.createdAt ? `, ${new Date(a.createdAt).toLocaleString()}` : ""}`}>

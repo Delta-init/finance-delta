@@ -115,7 +115,7 @@ const payrollAdjustmentSchema = new Schema(
     lineId: { type: Schema.Types.ObjectId, required: true },
 
     kind: { type: String, enum: ["addition", "deduction"], required: true },
-    source: { type: String, enum: ["commission", "crm_commission", "cs_commission", "crm_slab", "manual"], required: true },
+    source: { type: String, enum: ["commission", "crm_commission", "cs_commission", "mentor_commission", "crm_slab", "manual"], required: true },
     label: { type: String, required: true },
     amountMinor: { type: Number, required: true },
     notes: { type: String, default: "" },

@@ -401,24 +401,64 @@ async function main() {
   check("back on 15,000 for the rest of the month: +3,000", (await slabItems())[0]?.amountMinor === 3_000_00);
 
   // ── A salary slab worked out on a payslip HR changed afterwards (2026-12-04) ──
-  // HR changes Aisha's salary in the scratch HRMS; her payslip is rebuilt on it the next time anything lands on it.
+  // HR changes Aisha's salary in the scratch HRMS, and her payslip with it. (Until 2026-12-07 HRMS rebuilt a payslip
+  // whenever accounts put something on it, so changing the salary alone was enough; now a handed-over payslip only
+  // changes when HR changes it — see "frozen" below.)
   const hrmsDb = process.env.E2E_HRMS_DB ?? "";
   if (!/127\.0\.0\.1|localhost/.test(hrmsDb) || !/e2e/i.test(hrmsDb)) throw new Error(`E2E_HRMS_DB must be the scratch HRMS database, got "${hrmsDb}"`);
   const hrConn = await mongoose.createConnection(hrmsDb).asPromise();
   const hrSetsSalary = async (salary: number) => {
-    const r = await hrConn.collection("employees").updateOne({ employeeCode: "E2E001" }, { $set: { salary } });
-    if (r.matchedCount !== 1) throw new Error("Aisha isn't in the scratch HRMS");
+    const emp = await hrConn.collection("employees").findOneAndUpdate({ employeeCode: "E2E001" }, { $set: { salary } });
+    if (!emp) throw new Error("Aisha isn't in the scratch HRMS");
+    const slip = await hrConn.collection("payslips").findOne({ employee: emp._id, month: seed.month });
+    if (!slip) throw new Error("Aisha has no payslip in the scratch HRMS");
+    const earnings = (slip.earnings as Array<{ label: string; amount: number }>).map((e) => (e.label === "Basic" ? { ...e, amount: salary } : e));
+    const grossPay = earnings.reduce((t, e) => t + e.amount, 0);
+    await hrConn.collection("payslips").updateOne({ _id: slip._id }, { $set: { earnings, grossPay, netPay: grossPay - (slip.totalDeductions ?? 0) } });
   };
   // The slab items as stored, with the figures they were worked out from.
   const rawSlab = async () => ((await PayrollRun.findById(runId).lean())!.adjustments as any[]).filter((a) => a.source === "crm_slab");
   const slabEarnings = (l: { earnings: Array<{ label: string; amount: number }> }) => l.earnings.filter((e) => e.label.startsWith("Salary slab")).map((e) => e.amount).join(",");
   const aishaPayable = async () => (await payroll.getRun(orgId, runId)).lines.find((l) => l.id === aisha.id)!.payableMinor;
-  // Something on her payslip and off again: HRMS rebuilds it each time.
+  // Something on her payslip and off again: the run learns the payslip's pay as HRMS has it now.
   const nudge = async () => {
     await adjustments.addAdjustments(orgId, runId, [{ lineId: aisha.id, kind: "addition", label: "E2E nudge", amountMinor: 1_00 }], actor);
     const n = (await payroll.getRun(orgId, runId)).adjustments.find((a) => a.label === "E2E nudge")!;
     await adjustments.removeAdjustment(orgId, runId, n.externalId);
   };
+  // ── A handed-over payslip is frozen (2026-12-07) ──────────────────────
+  // Accounts adding something used to make HRMS work the whole payslip out again: a deduction HR typed was dropped,
+  // loss of pay and the salary moved. Now only accounts' own line moves.
+  {
+    const emp = (await hrConn.collection("employees").findOne({ employeeCode: "E2E001" }))!;
+    const typed = { label: "Typed by HR", amount: 100 };
+    await hrConn.collection("payslips").updateOne({ employee: emp._id, month: seed.month }, { $push: { deductions: typed } as never, $inc: { totalDeductions: 100, netPay: -100 } });
+    // The contract changes in HRMS, the payslip does not: a rebuild would show.
+    await hrConn.collection("employees").updateOne({ _id: emp._id }, { $set: { salary: 9_000 } });
+    const basic = (l: { earnings: Array<{ label: string; amount: number }> }) => l.earnings.find((e) => e.label === "Basic")?.amount;
+    const was = await aishaEarnings();
+    await adjustments.addAdjustments(orgId, runId, [{ lineId: aisha.id, kind: "addition", label: "E2E frozen", amountMinor: 50_00 }], actor);
+    const plus = await aishaEarnings();
+    check("frozen: accounts add 50 — the payslip's pay rises by exactly 50",
+      Math.round((plus.netPay - was.netPay) * 100) === 50_00, `${was.netPay} → ${plus.netPay}`);
+    check("…the deduction HR typed is still on it, the Basic as HR handed it over, every other line as it was",
+      plus.deductions.some((d) => d.label === "Typed by HR" && d.amount === 100) && basic(plus) === basic(was) && basic(plus) === 12_000
+      && plus.earnings.length === was.earnings.length + 1 && plus.deductions.length === was.deductions.length,
+      JSON.stringify({ basic: basic(plus), e: plus.earnings.map((e) => e.label), d: plus.deductions.map((d) => `${d.label} ${d.amount}`) }));
+    check("…the run's payable is HRMS's pay", Math.round(plus.netPay * 100) === (await aishaPayable()), `${plus.netPay} vs ${(await aishaPayable()) / 100}`);
+    const item = (await payroll.getRun(orgId, runId)).adjustments.find((a) => a.label === "E2E frozen")!;
+    await adjustments.removeAdjustment(orgId, runId, item.externalId);
+    const minus = await aishaEarnings();
+    check("frozen: taken off again — the pay as before, the typed deduction still there, the lines as they were",
+      Math.round(minus.netPay * 100) === Math.round(was.netPay * 100) && minus.deductions.some((d) => d.label === "Typed by HR")
+      && minus.earnings.map((e) => `${e.label} ${e.amount}`).join() === was.earnings.map((e) => `${e.label} ${e.amount}`).join()
+      && minus.deductions.map((d) => `${d.label} ${d.amount}`).join() === was.deductions.map((d) => `${d.label} ${d.amount}`).join(),
+      JSON.stringify({ net: minus.netPay, d: minus.deductions.map((d) => `${d.label} ${d.amount}`) }));
+    // Back as it was for the rest of the run.
+    await hrConn.collection("payslips").updateOne({ employee: emp._id, month: seed.month }, { $pull: { deductions: { label: "Typed by HR" } } as never, $inc: { totalDeductions: -100, netPay: 100 } });
+    await hrConn.collection("employees").updateOne({ _id: emp._id }, { $set: { salary: 12_000 } });
+    await nudge();
+  }
   {
     const stored = (await rawSlab())[0];
     check("the slab item keeps what it was worked out from: contract 12,000, payslip 12,000, slab 15,000",

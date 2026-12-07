@@ -436,7 +436,7 @@ export async function retrySync(orgId: string, runId: string, paymentId: string)
 async function settleCommissions(orgId: string, run: PayrollRunDoc, paidLineIds: string[]): Promise<number> {
   // The sales CRMs' commission on those lines (2026-11-01): paid with this transfer.
   const crmIds = run.adjustments
-    .filter((a) => a.source === "crm_commission" && paidLineIds.includes(String(a.lineId)))
+    .filter((a) => (a.source === "crm_commission" || a.source === "mentor_commission") && paidLineIds.includes(String(a.lineId)))
     .flatMap((a) => a.crmPayoutIds ?? []);
   if (crmIds.length) {
     await CrmCommissionPayout.updateMany(
@@ -635,7 +635,7 @@ export async function reversePayment(
 async function unsettleCommissions(orgId: string, run: PayrollRunDoc, lineIds: string[]): Promise<number> {
   // The sales CRMs' commission on those lines: owed again, still on this run (2026-11-01).
   const crmIds = run.adjustments
-    .filter((a) => a.source === "crm_commission" && lineIds.includes(String(a.lineId)))
+    .filter((a) => (a.source === "crm_commission" || a.source === "mentor_commission") && lineIds.includes(String(a.lineId)))
     .flatMap((a) => a.crmPayoutIds ?? []);
   if (crmIds.length) {
     await CrmCommissionPayout.updateMany(

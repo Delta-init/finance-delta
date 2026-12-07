@@ -113,7 +113,7 @@ export const addManualLinesSchema = z.object({
 export const updateManualLineSchema = manualPayrollLineSchema;
 
 /** Undo a pull (2026-12-04): which one — earned commission (finance's and the CRMs'), CS commission, salary slabs. */
-export const undoPullSchema = z.object({ what: z.enum(["commission", "cs_commission", "slabs"]) });
+export const undoPullSchema = z.object({ what: z.enum(["commission", "cs_commission", "mentor_commission", "slabs"]) });
 
 /** Correct slab (2026-12-04): these people's salary slabs, or (none given) everybody's out of step with their payslip. */
 export const correctSlabsSchema = z.object({ lineIds: z.array(z.string().regex(/^[a-f\d]{24}$/i)).max(1000).optional() });

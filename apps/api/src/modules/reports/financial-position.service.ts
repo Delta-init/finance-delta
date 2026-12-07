@@ -57,7 +57,7 @@ const endOf = (d: string) => new Date(`${d}T23:59:59.999Z`);
 const startOf = (d: string) => new Date(`${d}T00:00:00.000Z`);
 const DAY = 86_400_000;
 const LIVE_RUN = ["approved", "partially_paid", "paid"];
-const COMMISSION_SOURCES = new Set(["commission", "crm_commission", "cs_commission", "crm_slab"]);
+const COMMISSION_SOURCES = new Set(["commission", "crm_commission", "cs_commission", "mentor_commission", "crm_slab"]);
 const CRM_SOURCES = new Set(["crm", "draw-crm", "banglore-crm"]);
 
 export const BANDS = [

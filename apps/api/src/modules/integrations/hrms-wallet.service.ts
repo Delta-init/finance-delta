@@ -121,7 +121,8 @@ export function payrollLineOf(run: RunLike, hrmsEmployeeId: string): HrmsWalletP
     adjustments: (run.adjustments ?? [])
       .filter((a) => String(a.lineId) === lineId)
       .map((a) => ({
-        externalId: a.externalId, kind: a.kind, source: a.source, label: a.label,
+        // The mentors' meeting commission (2026-12-07) is commission to the wallet: sent under the name HRMS already files there.
+        externalId: a.externalId, kind: a.kind, source: a.source === "mentor_commission" ? "crm_commission" : a.source, label: a.label,
         amount: major(a.amountMinor), recovered: major(a.recoveredMinor ?? (a.kind === "addition" ? a.amountMinor : 0)),
       })),
     payments: (run.payments ?? []).flatMap((p) => {

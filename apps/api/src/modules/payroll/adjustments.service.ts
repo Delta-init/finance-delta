@@ -624,6 +624,90 @@ export async function pullCsCommission(orgId: string, runId: string, actor: { us
   };
 }
 
+/**
+ * Pull mentor meeting commission, on its own (the user, 2026-12-07: "also add pull mentor meeting commission button"):
+ * every mentor's meeting fees a manager approved on the CRM commission page (Mentors), not yet paid — this run's month
+ * and any before it — onto the mentor's line, found by their email, and onto their payslip in HRMS. Before approval and
+ * after it, exactly as Pull CS commission: it only adds. Paid with the run, which settles it; until a run takes it, it
+ * can still be paid on that page instead (whichever comes first — the other is refused).
+ */
+export async function pullMentorCommission(orgId: string, runId: string, actor: { userId: string }) {
+  const run = await loadRun(orgId, runId);
+  requireHrmsRun(run, "Pull mentor meeting commission");
+  requireAdjustable(run);
+  const user = await User.findById(oid(actor.userId)).select("name").lean();
+  const staged: Staged = [];
+  const mentors = await stageMentorCommission(orgId, run, actor, user?.name ?? "", staged);
+  if (!staged.length) {
+    return { pulled: 0, message: mentors.note || "No approved mentor meeting commission is waiting for anybody on this run.", outcomes: [], notes: [] as string[] };
+  }
+  const afterApproval = STATUSES_OPEN_AFTER_APPROVAL.includes(run.status);
+  const mine = new Set(staged.map((x) => x.externalId));
+  if (afterApproval) for (const a of run.adjustments) if (mine.has(a.externalId)) (a as unknown as { afterApproval: boolean }).afterApproval = true;
+
+  const touched = run.lines.filter((l) => staged.some((x) => x.employeeId === l.hrmsEmployeeId));
+  const settle = touched.map((l) => settleFor(run, l)).filter((x): x is HrmsSettle => !!x);
+  await claimPayouts(CrmCommissionPayout, mentors.payoutIds, run);
+  let result;
+  try {
+    result = await hrmsClient.applyAdjustments(run.hrmsOrgId, run.period, staged, settle);
+  } catch (err) {
+    await releasePayouts(CrmCommissionPayout, mentors.payoutIds, run);
+    throw err;
+  }
+  absorbOutcomes(run, result.outcomes);
+  recalculate(run as unknown as RecalcRun);
+  await syncLinesQuietly(run, [...new Set(result.outcomes.map((o) => o.employeeId))]);
+  await afterPayChange(orgId, run, touched.map((l) => String(l._id)));
+  await run.save();
+  const total = staged.reduce((a, x) => a + toMinor(x.amount), 0);
+  return {
+    pulled: staged.length,
+    message: [`${staged.length} mentor meeting commission payment(s) added, ${formatMinor(total, run.currency)} in total.`, mentors.note].filter(Boolean).join(" "),
+    ...summariseOutcomes(run, result.outcomes),
+  };
+}
+
+/** The mentors' approved, unpaid meeting fees for this run's people: a payout's userId is the mentor's email. */
+async function stageMentorCommission(orgId: string, run: PayrollRunDoc, actor: { userId: string }, actorName: string, staged: Staged): Promise<{ note: string; payoutIds: Types.ObjectId[] }> {
+  const onRun = new Set(run.adjustments.flatMap((a) => (a.crmPayoutIds ?? []).map(String)));
+  const payouts = (await CrmCommissionPayout.find({ state: "approved", crm: MENTORS_CRM, payrollRunId: { $in: [null, run._id] }, month: { $lte: run.period } }).sort({ month: 1 }).lean<any[]>())
+    .filter((p) => !onRun.has(String(p._id)));
+  if (!payouts.length) return { note: "", payoutIds: [] };
+  const emailOf = (p: { userId?: string }) => String(p.userId ?? "").trim().toLowerCase();
+  const emails = [...new Set(payouts.map(emailOf).filter(Boolean))];
+  const employees = emails.length ? await Employee.find({
+    organizationId: oid(orgId), hrmsOrgId: run.hrmsOrgId, email: { $in: emails }, hrmsEmployeeId: { $in: run.lines.map((l) => l.hrmsEmployeeId) },
+  }).lean() : [];
+  const employeeOf = new Map(employees.map((e) => [String(e.email).toLowerCase(), e]));
+  const payoutIds: Types.ObjectId[] = [];
+  const missed: string[] = [];
+  for (const p of payouts) {
+    const employee = employeeOf.get(emailOf(p));
+    const line = employee ? run.lines.find((l) => l.hrmsEmployeeId === employee.hrmsEmployeeId) : undefined;
+    const lineCurrency = (line?.currency || run.currency || "AED").toUpperCase();
+    // A payslip carries one currency: the fees are in AED, so a mentor on a rupee payslip is paid on the page.
+    if (!line || lineCurrency !== String(p.currency || "AED").toUpperCase()) {
+      missed.push(`${p.personName} (${monthName(p.month)})`);
+      continue;
+    }
+    if (p.amountMinor <= 0) continue;
+    const externalId = makeExternalId(run.runNumber, String(line._id), nextSeq(run, String(line._id)));
+    const label = `Mentor meeting commission — ${monthName(p.month)}`;
+    run.adjustments.push({
+      externalId, hrmsEmployeeId: line.hrmsEmployeeId, lineId: line._id, kind: "addition", source: "mentor_commission", label, amountMinor: p.amountMinor,
+      notes: `Approved by ${p.approvedByName || "a manager"}`.slice(0, 500), commissionRecordIds: [], crmPayoutIds: [p._id],
+      recoveredMinor: p.amountMinor, outstandingMinor: 0, syncedAt: null, createdById: oid(actor.userId), createdByName: actorName,
+    } as never);
+    staged.push({ externalId, employeeId: line.hrmsEmployeeId, kind: "payment", label, amount: p.amountMinor / 100 });
+    payoutIds.push(p._id);
+  }
+  return {
+    note: missed.length ? `Approved mentor meeting commission not on this run (no employee here with the mentor's email, or another currency): ${missed.join(", ")}. It can be paid on the CRM commission page.` : "",
+    payoutIds,
+  };
+}
+
 type Staged = Array<{ externalId: string; employeeId: string; kind: "payment"; label: string; amount: number }>;
 
 /**
@@ -744,8 +828,8 @@ const monthName = (m: string) =>
 /**
  * The sales CRMs' commission for this run's people (2026-11-01: "commission through payroll"): every month a manager
  * approved on the CRM commission page and nobody has paid — this run's month and any before it — found on the run by
- * the person's CRM email (an employee's email here), in the line's currency. Mentors' meeting fees are paid on that page,
- * never here (2026-12-03). One addition per CRM month, at the
+ * the person's CRM email (an employee's email here), in the line's currency. Mentors' meeting fees have their own
+ * button (pullMentorCommission, 2026-12-07), never this one. One addition per CRM month, at the
  * approved figure.
  */
 async function stageCrmCommission(orgId: string, run: PayrollRunDoc, actor: { userId: string }, actorName: string, staged: Staged): Promise<{ note: string; payoutIds: Types.ObjectId[] }> {
@@ -1004,9 +1088,10 @@ export async function removeAdjustment(orgId: string, runId: string, externalId:
 const PULL_SOURCES = {
   commission: ["commission", "crm_commission"],
   cs_commission: ["cs_commission"],
+  mentor_commission: ["mentor_commission"],
   slabs: ["crm_slab"],
 } as const;
-const PULL_NAME = { commission: "earned commission", cs_commission: "CS commission", slabs: "salary slab" } as const;
+const PULL_NAME = { commission: "earned commission", cs_commission: "CS commission", mentor_commission: "mentor meeting commission", slabs: "salary slab" } as const;
 export type PullKind = keyof typeof PULL_SOURCES;
 
 /**

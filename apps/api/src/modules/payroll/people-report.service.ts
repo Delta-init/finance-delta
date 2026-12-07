@@ -396,7 +396,7 @@ export async function personDetail(orgId: string, employeeId: string, query: { f
         payableMinor: l.payableMinor,
         amountPaidMinor: l.amountPaidMinor,
         commissionMinor: run.adjustments
-          .filter((a) => (a.source === "commission" || a.source === "crm_commission" || a.source === "cs_commission") && String(a.lineId) === String(l._id))
+          .filter((a) => (a.source === "commission" || a.source === "crm_commission" || a.source === "cs_commission" || a.source === "mentor_commission") && String(a.lineId) === String(l._id))
           .reduce((s, a) => s + (a.recoveredMinor ?? 0), 0),
       })),
   );
@@ -497,7 +497,7 @@ export interface LedgerQuery {
 
 /** The most of any one kind a ledger reads; past it the answer says so. */
 const LEDGER_CAP = 2000;
-const COMMISSION_SOURCES = new Set(["commission", "crm_commission", "cs_commission"]);
+const COMMISSION_SOURCES = new Set(["commission", "crm_commission", "cs_commission", "mentor_commission"]);
 const escapeRegExp = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const isoDay = (d: Date | string) => new Date(d).toISOString().slice(0, 10);
 const methodText = (m?: string | null) => (m ? m.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : "");

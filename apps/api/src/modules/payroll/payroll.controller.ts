@@ -47,6 +47,11 @@ export const pullCsCommission = asyncHandler(async (req: Request, res: Response)
   ok(res, await adjustments.pullCsCommission(orgId(req), req.params.id!, { userId: req.auth!.userId }));
 });
 
+/** Pull mentor meeting commission (2026-12-07): the mentors' approved fees, on their own button. */
+export const pullMentorCommission = asyncHandler(async (req: Request, res: Response) => {
+  ok(res, await adjustments.pullMentorCommission(orgId(req), req.params.id!, { userId: req.auth!.userId }));
+});
+
 export const pullCommissions = asyncHandler(async (req: Request, res: Response) => {
   ok(res, await adjustments.pullCommissions(orgId(req), req.params.id!, { userId: req.auth!.userId }));
 });

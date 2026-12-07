@@ -59,7 +59,7 @@ const oid = (id: string) => new Types.ObjectId(id);
 const startOf = (d: string) => new Date(`${d}T00:00:00.000Z`);
 const endOf = (d: string) => new Date(`${d}T23:59:59.999Z`);
 const day = (d: unknown) => new Date(d as Date).toISOString().slice(0, 10);
-const COMMISSION_SOURCES = new Set(["commission", "crm_commission", "cs_commission", "crm_slab"]);
+const COMMISSION_SOURCES = new Set(["commission", "crm_commission", "cs_commission", "mentor_commission", "crm_slab"]);
 /** Deductions that pay back money the company already gave (an advance or a loan), by what HRMS calls them. */
 const RECOVERY = /advance|loan/i;
 const LIVE_RUN = ["approved", "partially_paid", "paid"];

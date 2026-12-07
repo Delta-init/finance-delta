@@ -43,6 +43,7 @@ router.delete("/runs/:id/lines/:lineId", requirePermission("payroll:write"), c.r
 router.post("/runs/:id/adjustments", requirePermission("payroll:write"), validateBody(addAdjustmentsSchema), c.addAdjustments);
 router.post("/runs/:id/commissions/pull", requirePermission("payroll:write"), c.pullCommissions);
 router.post("/runs/:id/cs-commission/pull", requirePermission("payroll:write"), c.pullCsCommission);
+router.post("/runs/:id/mentor-commission/pull", requirePermission("payroll:write"), c.pullMentorCommission);
 router.post("/runs/:id/slabs/pull", requirePermission("payroll:write"), c.pullSlabSalaries);
 // A salary slab put right for the payslip as HR has it now (2026-12-04).
 router.post("/runs/:id/slabs/correct", requirePermission("payroll:write"), validateBody(correctSlabsSchema), c.correctSlabs);

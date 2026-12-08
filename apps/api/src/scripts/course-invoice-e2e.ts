@@ -566,6 +566,20 @@ step("An invoice made here with no payment left on it takes the corrected paymen
   check("an invoice with a payment on it keeps its price: more than is left is refused, and it stays pending", /more than the balance due of AED 3,000\.00/.test(c) && partAfter?.totalMinor === 500_000 && (await row(p2.id))?.status === "pending", `${c} ${j(partAfter?.totalMinor)}`);
 }
 
+/* ── USDT is Crypto (2026-12-08) ────────────────────────────────────────── */
+step("A CS Portal payment by USDT is recorded as Crypto");
+{
+  const usdt = await arrive({
+    type: "BONUS", amountMinor: 100_000, currency: "USD", amountOriginal: 3670, amountCurrency: "AED", student: student("STU-USDT"), paymentMethod: "USDT",
+    coursePayment: { product: "MSNR", kind: "full", withBonus: true, bonusUsd: 1000, price: 1000, priceCurrency: "USD", paidBeforeAed: 0, balanceAed: 0, paidTodayAed: 3670, paidOn: "2026-12-08" },
+  });
+  await approve(usdt.id, 100_000, "TX-USDT-1");
+  const inv = await invoiceOf(usdt.id);
+  check("its payment on the invoice is Crypto, not Other", inv?.payments?.length === 1 && inv.payments[0].method === "crypto" && inv.payments[0].amountMinor === 367_000, j(inv?.payments?.map((p: any) => [p.method, p.amountMinor])));
+  check("…a balance payment's too, however it is written; a bank transfer stays one", svc.financeMethodFor("USDT") === "crypto" && svc.financeMethodFor("usdt transfer") === "crypto"
+    && svc.financeMethodFor("Crypto") === "crypto" && svc.financeMethodFor("AED TRANSFER") === "bank_transfer", j([svc.financeMethodFor("USDT"), svc.financeMethodFor("AED TRANSFER")]));
+}
+
 /* ── Two currencies recorded as one payment, split afterwards (2026-12-08) ─ */
 step("A two-currency course payment recorded as one payment is split by split-course-payment.ts");
 {

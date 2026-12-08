@@ -218,6 +218,8 @@ function methodFor(raw: unknown): PaymentMethod {
   // "Tamara KSA" — the Saudi account (2026-11-17) — before plain Tamara, however it is spelt.
   if (/tamara/.test(v) && /\bksa\b|saudi/.test(v)) return "tamara_ksa";
   if (/tamara/.test(v)) return "tamara";
+  // USDT, as CS Portal calls it — crypto (2026-12-08) — before "transfer" can take it for a bank's.
+  if (/usdt|crypto|tether|bitcoin/.test(v)) return "crypto";
   if (/link|billex|smart invoice/.test(v)) return "billexpro";
   // Rupees — "INR TRANSFER", UPI — land in the INR account, not as a bank transfer (2026-10-16).
   if (/\binr\b|upi|rupee/.test(v)) return "inr_bank_account";

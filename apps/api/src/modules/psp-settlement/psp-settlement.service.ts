@@ -172,6 +172,8 @@ function toDTO(d: PspSettlementDoc): PspSettlementDTO {
     id: String(d._id), number: d.number, date: day(d.date), pspAccountId: String(d.pspAccountId), pspAccountName: d.pspAccountName,
     bankAccountId: String(d.bankAccountId), bankAccountName: d.bankAccountName, currency: d.currency, lineCount: (d.lineIds ?? []).length,
     grossMinor: d.grossMinor, receivedMinor: d.receivedMinor, feeMinor: d.feeMinor,
+    arrived: d.arrivedMinor && d.arrivedCurrency && d.arrivedCurrency !== d.currency
+      ? { minor: d.arrivedMinor, currency: d.arrivedCurrency, rate: d.arrivedRate ?? (d.receivedMinor ? d.arrivedMinor / d.receivedMinor : 0) } : null,
     expense: d.expenseId ? { id: String(d.expenseId), number: d.expenseNumber ?? "" } : null,
     otherMinor: d.otherMinor ?? 0, otherNote: d.otherNote ?? "",
     otherExpense: d.otherExpenseId ? { id: String(d.otherExpenseId), number: d.otherExpenseNumber ?? "" } : null,
@@ -194,10 +196,24 @@ export async function createSettlement(
   orgId: string, accountId: string, input: CreatePspSettlementInput, actor: { userId: string; name: string },
 ): Promise<PspSettlementDTO> {
   const acc = await pspAccount(orgId, accountId);
-  const bank = await BankAccount.findOne({ _id: acc.psp.settlementAccountId, organizationId: oid(orgId) })
+  // The account it arrived in: the settings' one, or another picked for this settlement (2026-12-08).
+  const picked = input.bankAccountId && input.bankAccountId !== String(acc.psp.settlementAccountId);
+  if (picked && (!Types.ObjectId.isValid(input.bankAccountId!) || input.bankAccountId === String(acc._id))) {
+    throw new AppError("VALIDATION_ERROR", "Pick another account for the settlement to arrive in");
+  }
+  const bank = await BankAccount.findOne({ _id: picked ? oid(input.bankAccountId!) : acc.psp.settlementAccountId, organizationId: oid(orgId) })
     .select("accountName currency isActive").lean<{ _id: Types.ObjectId; accountName: string; currency: string; isActive?: boolean }>();
-  if (!bank || bank.isActive === false) throw new AppError("CONFLICT", `The account ${acc.accountName} settles into is gone or closed — change it in its PSP settings`);
-  if (bank.currency !== acc.currency) throw new AppError("CONFLICT", `${bank.accountName} is in ${bank.currency}, ${acc.accountName} in ${acc.currency}`);
+  if (!bank || bank.isActive === false) {
+    throw new AppError("CONFLICT", picked ? "The account picked for it to arrive in is gone or closed" : `The account ${acc.accountName} settles into is gone or closed — change it in its PSP settings`);
+  }
+  // Another currency (2026-12-08): what arrived in it is said, never worked out — the charges stay in the PSP's own.
+  const foreign = bank.currency !== acc.currency;
+  if (foreign && !input.arrivedMinor) {
+    throw new AppError("VALIDATION_ERROR", `${bank.accountName} is in ${bank.currency}, ${acc.accountName} in ${acc.currency} — say how much arrived in ${bank.currency}`);
+  }
+  if (!foreign && input.arrivedMinor && input.arrivedMinor !== input.receivedMinor) {
+    throw new AppError("VALIDATION_ERROR", `${bank.accountName} is in ${acc.currency} too — what arrived is what was sent`);
+  }
 
   const ids = [...new Set(input.lineIds)].filter((x) => Types.ObjectId.isValid(x)).map(oid);
   // Any of the account's money not settled yet — one before the start date too, picked on purpose (2026-11-17).
@@ -242,6 +258,7 @@ export async function createSettlement(
     const { createTransfer } = await import("../banking/transfer.service");
     const t = await createTransfer(orgId, {
       fromAccountId: String(acc._id), toAccountId: String(bank._id), date: input.date, amountMinor: input.receivedMinor,
+      ...(foreign ? { receivedMinor: input.arrivedMinor } : {}),
       reference, notes: `${what}${input.notes ? ` — ${input.notes}` : ""}`.slice(0, 1000),
     } as never);
     transferId = oid(t.id);
@@ -258,6 +275,7 @@ export async function createSettlement(
     _id: id, organizationId: oid(orgId), number, date: new Date(input.date), pspAccountId: acc._id, pspAccountName: acc.accountName,
     bankAccountId: bank._id, bankAccountName: bank.accountName, currency: acc.currency, lineIds: lines.map((l) => l._id),
     grossMinor: gross, receivedMinor: input.receivedMinor, feeMinor: fee,
+    ...(foreign ? { arrivedMinor: input.arrivedMinor, arrivedCurrency: bank.currency, arrivedRate: input.arrivedMinor! / input.receivedMinor } : {}),
     transferId, expenseId: expense?.id ?? null, expenseNumber: expense?.number ?? "", reference: input.reference ?? "",
     otherMinor: other, otherNote: other > 0 ? otherNote : "", otherExpenseId: otherExpense?.id ?? null, otherExpenseNumber: otherExpense?.number ?? "",
     notes: input.notes ?? "", createdById: Types.ObjectId.isValid(actor.userId) ? oid(actor.userId) : null, createdByName: actor.name,

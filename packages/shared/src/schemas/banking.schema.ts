@@ -137,6 +137,17 @@ export const createPspSettlementSchema = z.object({
    */
   feeMinor: z.number().int().min(0, "The charges can't be less than 0").optional(),
   /**
+   * Arrived in another account than the one in the PSP's settings — and so, maybe, in another currency (the user,
+   * 2026-12-08: "at settlement we can enter a different currency — which currency, and how much they got in it, must
+   * be recorded"). Left out: the settings' account, as before.
+   */
+  bankAccountId: z.string().min(1).optional(),
+  /**
+   * What arrived, in that account's own currency — required when it is not the PSP account's. `receivedMinor` stays
+   * what the provider sent in the PSP account's currency (settled less charges); the rate is the two against each other.
+   */
+  arrivedMinor: z.number().int().positive("What arrived must be more than 0").optional(),
+  /**
    * Anything else the provider took off this settlement beside its charges (the user, 2026-11-30: "add other charges
    * also at settlement time, with a note") — a chargeback, a terminal's rent, a refund it paid. What arrived is then
    * what was settled less the charges less these. Booked as an expense of its own, the note its description.
@@ -188,6 +199,8 @@ export interface PspSettlementDTO {
   lineCount: number;
   grossMinor: number;
   receivedMinor: number;
+  /** Arrived in another currency (2026-12-08): how much, in which, and one of `currency` in it. Null when the same. */
+  arrived: { minor: number; currency: string; rate: number } | null;
   /** This settlement's own charges: what was settled less what arrived, less its other charges. */
   feeMinor: number;
   expense: { id: string; number: string } | null;

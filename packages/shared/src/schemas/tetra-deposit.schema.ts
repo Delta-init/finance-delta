@@ -243,6 +243,13 @@ export const decideTetraDepositSchema = z.discriminatedUnion("decision", [
      */
     transactionId: optionalText(100),
     paymentMethod: optionalText(60),
+    /**
+     * A course payment made in several payments (the user, 2026-12-08: "two payments, recorded as a single one — show
+     * each with its method, like an enrolment"): one entry per payment, in the request's order — its own reference
+     * (required unless cash, no other payment's) and the method it is recorded with. Left out: as before, the one
+     * transaction ID and method for all of it.
+     */
+    payments: z.array(z.object({ reference: optionalText(100), method: optionalText(60) })).max(10).optional(),
     mt5Login: optionalText(60),
     note: optionalText(1000),
   }),
@@ -292,6 +299,8 @@ export const tetraDepositSchema = z.object({
     approvedAmountMinor: z.number().optional(),
     transactionId: z.string().optional(),
     paymentMethod: z.string().optional(),
+    /** Each payment's own reference and method, where it was approved payment by payment (2026-12-08). */
+    payments: z.array(z.object({ reference: z.string().optional(), method: z.string().optional() })).optional(),
     mt5Login: z.string().optional(),
     note: z.string().optional(),
     reason: z.string().optional(),

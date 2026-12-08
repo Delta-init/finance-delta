@@ -34,6 +34,8 @@ const PAYMENT_METHODS = [
 const levelLabel = (level: string) => (level === "LEVEL_1" ? "Level 1" : level === "LEVEL_2" ? "Level 2" : level);
 const amount = (v: number | null | undefined, currency: string) =>
   v === null || v === undefined ? "" : `${currency} ${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** The same, under a name the form's own `amount` (what was typed) does not hide. */
+const amountOf = amount;
 
 /**
  * Paid more than one way (the user, 2026-10-06): part by card and part in cash,
@@ -282,12 +284,16 @@ export function TetraDepositReviewDialog({ deposit, onClose, start = "approved" 
   const [mt5Login, setMt5Login] = useState("");
   const [note, setNote] = useState("");
   const [reason, setReason] = useState("");
+  // A course payment made in several payments (2026-12-08): approved payment by payment — each its own method and
+  // reference, as an enrolment's are — so it is recorded as that many payments, never as one.
+  const [parts, setParts] = useState<{ method: string; reference: string }[]>([]);
   useEffect(() => {
     if (!deposit) return;
     const noEmail = missingStudentEmail(deposit);
     setDecision((start === "sentBack" || noEmail) && isBonus(deposit) ? "sentBack" : noEmail ? "rejected" : "approved");
     setAmount((deposit.amountMinor / 100).toFixed(2));
     setTransactionId("");
+    setParts((deposit.payments ?? []).map((x) => ({ method: financeMethodFor(x.method), reference: "" })));
     setPaymentMethod(deposit.type === "ENROLMENT_PAYMENT" ? financeMethodFor(deposit.enrolmentPayment?.method || deposit.paymentMethod) : deposit.paymentMethod);
     setMt5Login(deposit.mt5Login);
     setNote("");
@@ -307,7 +313,9 @@ export function TetraDepositReviewDialog({ deposit, onClose, start = "approved" 
   // Money that goes on an invoice — a balance payment, a course (upgrade) payment — takes its transaction ID as the
   // payment's reference (2026-11-18): required unless cash; the API refuses one already on another payment.
   const recordsMoney = balancePayment || isCourseUpgrade(deposit) || (isBonus(deposit) && Number(deposit?.coursePayment?.paidTodayAed) > 0);
-  const txnNeeded = recordsMoney && !/cash/i.test(paymentMethod);
+  const several = isBonus(deposit) && Number(deposit?.coursePayment?.paidTodayAed) > 0 && (deposit?.payments?.length ?? 0) > 1 && parts.length === deposit!.payments!.length;
+  const txnNeeded = recordsMoney && !several && !/cash/i.test(paymentMethod);
+  const setPart = (i: number, patch: Partial<{ method: string; reference: string }>) => setParts((list) => list.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   const amountMinor = Math.round(Number(amount) * 100);
   const amountValid = Number.isFinite(amountMinor) && amountMinor > 0;
   const corrected = !!deposit && amountValid && amountMinor !== deposit.amountMinor;
@@ -319,13 +327,21 @@ export function TetraDepositReviewDialog({ deposit, onClose, start = "approved" 
       if (noEmail) { toast.error(`${deposit.student.name} has no email in CS Portal — send it back to add it`); return; }
       if (!amountValid) { toast.error("Enter the amount that arrived"); return; }
       if (txnNeeded && !transactionId.trim()) { toast.error("Enter the transaction ID — it becomes the payment's reference"); return; }
+      if (several) {
+        const missing = parts.findIndex((x) => x.method !== "cash" && !x.reference.trim());
+        if (missing >= 0) { toast.error(`Payment ${missing + 1}: enter its transaction ID — it becomes that payment's reference`); return; }
+        const refs = parts.map((x) => x.reference.trim().toLowerCase()).filter(Boolean);
+        if (new Set(refs).size !== refs.length) { toast.error("Two of these payments have the same reference — each payment's is its own"); return; }
+      }
     } else if (reason.trim().length < 5) {
       toast.error(decision === "sentBack" ? "Say what to correct before sending it back" : "Add a short reason before rejecting");
       return;
     }
     try {
       const result = await decide.mutateAsync(decision === "approved"
-        ? { decision, amountMinor, transactionId: transactionId.trim(), paymentMethod, mt5Login: mt5Login.trim(), note: note.trim() }
+        ? several
+          ? { decision, amountMinor: deposit.amountMinor, transactionId: "", paymentMethod, payments: parts.map((x) => ({ reference: x.reference.trim(), method: x.method })), mt5Login: mt5Login.trim(), note: note.trim() }
+          : { decision, amountMinor, transactionId: transactionId.trim(), paymentMethod, mt5Login: mt5Login.trim(), note: note.trim() }
         : decision === "sentBack"
         ? { decision: "rejected", reason: reason.trim(), sentBack: true }
         : { decision, reason: reason.trim() });
@@ -378,17 +394,56 @@ export function TetraDepositReviewDialog({ deposit, onClose, start = "approved" 
           </div>
           {decision === "approved" ? (
             <>
+              {several && (
+                // Each payment as its own row — method, amount, receipt, reference — the way an enrolment's are approved.
+                <div className="space-y-2 rounded-lg border border-border p-3">
+                  <div>
+                    <p className="text-sm font-medium">Payments ({parts.length})</p>
+                    <p className="text-xs text-foreground-muted">Each is recorded on the invoice as its own payment, with its own method and reference.</p>
+                  </div>
+                  {deposit!.payments!.map((x, i) => (
+                    <div key={i} className="grid gap-2 border-t border-border pt-2 sm:grid-cols-[auto_1fr_1fr]">
+                      <div className="min-w-[8rem] text-xs">
+                        <p className="font-medium">{i + 1}. {amountOf(x.amountMinor / 100, x.currency)}</p>
+                        <p className="text-foreground-muted">{x.method} in CS Portal</p>
+                        {x.receiptUrl ? (
+                          <a href={x.receiptUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-primary hover:underline">
+                            Open its receipt <ExternalLink className="h-3 w-3" />
+                          </a>
+                        ) : <span className="text-foreground-muted">no receipt</span>}
+                      </div>
+                      <div className="space-y-1">
+                        <Label>Payment method</Label>
+                        <Select value={parts[i]!.method} onValueChange={(v) => setPart(i, { method: v })}>
+                          <SelectTrigger><SelectValue placeholder="Choose" /></SelectTrigger>
+                          <SelectContent>
+                            {FINANCE_METHOD_CHOICES.map((m) => <SelectItem key={m} value={m}>{PAYMENT_METHOD_LABELS[m as keyof typeof PAYMENT_METHOD_LABELS] ?? m}</SelectItem>)}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor={`tetra-part-ref-${i}`}>
+                          Transaction ID / reference{" "}
+                          {parts[i]!.method === "cash" ? <span className="font-normal text-foreground-muted">(not needed for cash)</span> : <span className="text-danger">*</span>}
+                        </Label>
+                        <Input id={`tetra-part-ref-${i}`} value={parts[i]!.reference} onChange={(e) => setPart(i, { reference: e.target.value })} maxLength={100} placeholder="As on the statement" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label htmlFor="tetra-amount">Amount that arrived ({deposit?.currency ?? "USD"})</Label>
-                  <Input id="tetra-amount" type="number" inputMode="decimal" step="0.01" min="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} />
+                  <Input id="tetra-amount" type="number" inputMode="decimal" step="0.01" min="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} disabled={several} />
+                  {several && <p className="text-xs text-foreground-muted">Paid in several payments: the amount is theirs together. If one is wrong, send it back to correct.</p>}
                   {corrected && (
                     <p className="text-xs text-warning">
                       Requested <MoneyDisplay minor={deposit!.amountMinor} currency={deposit!.currency} /> — CS Portal records this amount instead.
                     </p>
                   )}
                 </div>
-                <div className="space-y-1.5">
+                {!several && <div className="space-y-1.5">
                   <Label htmlFor="tetra-txn">
                     {recordsMoney ? "Transaction ID / reference" : "Transaction ID"}{" "}
                     {txnNeeded
@@ -397,8 +452,8 @@ export function TetraDepositReviewDialog({ deposit, onClose, start = "approved" 
                   </Label>
                   <Input id="tetra-txn" value={transactionId} onChange={(e) => setTransactionId(e.target.value)} maxLength={100} placeholder="As on the statement" />
                   {txnNeeded && <p className="text-xs text-foreground-muted">The payment&rsquo;s reference on the invoice — each payment&rsquo;s is its own.</p>}
-                </div>
-                <div className="space-y-1.5">
+                </div>}
+                {!several && <div className="space-y-1.5">
                   <Label>Payment method</Label>
                   <Select value={paymentMethod} onValueChange={setPaymentMethod}>
                     <SelectTrigger><SelectValue placeholder="Choose" /></SelectTrigger>
@@ -406,7 +461,7 @@ export function TetraDepositReviewDialog({ deposit, onClose, start = "approved" 
                       {methods.map((m) => <SelectItem key={m} value={m}>{methodLabel(m)}</SelectItem>)}
                     </SelectContent>
                   </Select>
-                </div>
+                </div>}
                 {!balancePayment && (
                   <div className="space-y-1.5">
                     <Label htmlFor="tetra-mt5">MT5 login</Label>

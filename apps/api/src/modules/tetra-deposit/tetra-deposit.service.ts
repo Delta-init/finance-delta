@@ -13,12 +13,12 @@ import { withAccountants } from "../../lib/approval-recipients";
 import {
   commissionConfigured, sendFundingDecisionToCommission, sendFundingDeletedToCommission, CommissionRefusedError, type CommissionFundingDecision,
 } from "../../lib/commission-client";
-import { PAYMENT_METHODS, referenceProblem, type PaymentMethod } from "@delta/shared";
+import { PAYMENT_METHODS, PAYMENT_METHOD_LABELS, referenceProblem, type PaymentMethod } from "@delta/shared";
 import { Role } from "../role/role.model";
 import { User } from "../user/user.model";
 import { TetraDepositModel } from "./tetra-deposit.model";
-import { courseInvoiceForDecision, coursePaymentMethod, isCoursePayment, recordCoursePayment } from "./course-invoice";
-import { assertReferenceFree } from "../invoice/payment-reference";
+import { courseInvoiceForDecision, coursePartMethods, coursePaymentMethod, isCoursePayment, recordCoursePayment } from "./course-invoice";
+import { assertReferenceFree, repeatedReference } from "../invoice/payment-reference";
 
 /**
  * Deposit requests from CS Portal, decided here and sent back there.
@@ -89,6 +89,7 @@ export function tetraDepositDTO(r: any, withEvents = false): TetraDeposit {
             ...(r.decision.approvedAmountMinor !== undefined ? { approvedAmountMinor: r.decision.approvedAmountMinor } : {}),
             ...(r.decision.transactionId ? { transactionId: r.decision.transactionId } : {}),
             ...(r.decision.paymentMethod ? { paymentMethod: r.decision.paymentMethod } : {}),
+            ...(Array.isArray(r.decision.payments) && r.decision.payments.length ? { payments: r.decision.payments.map((x: any) => ({ reference: String(x?.reference ?? ""), method: String(x?.method ?? "") })) } : {}),
             ...(r.decision.mt5Login ? { mt5Login: r.decision.mt5Login } : {}),
             ...(r.decision.note ? { note: r.decision.note } : {}),
             ...(r.decision.reason ? { reason: r.decision.reason } : {}),
@@ -1071,7 +1072,7 @@ export async function decideTetraDeposit(auth: AuthContext, id: string, input: D
   const byName = String(me?.name ?? "An accountant");
   // Its own currency in the history: a course payment is in AED, a deposit in USD.
   const current = await TetraDepositModel.findOne({ _id: id, organizationId: org })
-    .select("organizationId currency type enrolmentPayment status paymentMethod coursePayment courseInvoice").lean<any>();
+    .select("organizationId currency type enrolmentPayment status paymentMethod coursePayment courseInvoice payments amountMinor").lean<any>();
   if (current?.type === "ENROLMENT_PAYMENT" && current.status === "pending" && input.decision === "approved" && !current.enrolmentPayment?.recorded?.paymentId) {
     // Checked before anything changes: refused, it stays pending in front of them to correct or reject.
     const invoice = await invoiceForBalancePayment(String(current.enrolmentPayment?.invoiceId));
@@ -1080,7 +1081,27 @@ export async function decideTetraDeposit(auth: AuthContext, id: string, input: D
     await assertTransactionId(balancePaymentMethod(current.enrolmentPayment, input.paymentMethod), input.transactionId, String(invoice?.organizationId ?? auth.organizationId));
   }
   if (isCoursePayment(current) && current.status === "pending" && input.decision === "approved" && !current.courseInvoice?.paymentId) {
-    await assertTransactionId(coursePaymentMethod(current, input.paymentMethod), input.transactionId, String(current.organizationId ?? auth.organizationId));
+    // Made in several payments and approved payment by payment (2026-12-08): each has its own reference — required
+    // unless cash, no two the same, none already on another payment. An older screen sends none: one for all, as before.
+    const several = current.type === "BONUS" && Array.isArray(current.payments) && current.payments.length > 1;
+    if (several && input.payments) {
+      if (input.payments.length !== current.payments.length) throw new AppError("VALIDATION_ERROR", `This request has ${current.payments.length} payments — give each its reference`);
+      if (input.amountMinor !== current.amountMinor) {
+        throw new AppError("VALIDATION_ERROR", "This request was paid in several payments, so its amount can't be changed here — send it back for CS to correct");
+      }
+      const methods = coursePartMethods(current, input.payments);
+      const orgOf = String(current.organizationId ?? auth.organizationId);
+      for (const [i, p] of input.payments.entries()) {
+        if (referenceProblem(methods[i]!, p.reference)) {
+          throw new AppError("VALIDATION_ERROR", `Payment ${i + 1} (${PAYMENT_METHOD_LABELS[methods[i]!] ?? methods[i]}): enter its transaction ID — the bank or gateway's code, which becomes its reference (not needed for cash)`);
+        }
+      }
+      const twice = repeatedReference(input.payments.map((p) => p.reference));
+      if (twice) throw new AppError("VALIDATION_ERROR", `Reference ${twice} is on two of these payments — each payment's reference is its own`);
+      for (const p of input.payments) await assertReferenceFree(orgOf, p.reference);
+    } else {
+      await assertTransactionId(coursePaymentMethod(current, input.paymentMethod), input.transactionId, String(current.organizationId ?? auth.organizationId));
+    }
   }
   const now = new Date();
   const decided = { decidedById: new Types.ObjectId(auth.userId), decidedByName: byName, decidedByEmail: String(me?.email ?? ""), decidedAt: now };
@@ -1088,7 +1109,7 @@ export async function decideTetraDeposit(auth: AuthContext, id: string, input: D
   const sentBack = input.decision === "rejected" && input.sentBack === true;
   if (sentBack && current?.type !== "BONUS") throw new AppError("VALIDATION_ERROR", "Only a bonus can be sent back to correct — reject this one instead");
   const decision = input.decision === "approved"
-    ? { ...decided, approvedAmountMinor: input.amountMinor, ...(input.transactionId ? { transactionId: input.transactionId } : {}), paymentMethod: input.paymentMethod, mt5Login: input.mt5Login, note: input.note }
+    ? { ...decided, approvedAmountMinor: input.amountMinor, ...(input.transactionId || input.payments?.find((x) => x.reference)?.reference ? { transactionId: input.transactionId || input.payments!.find((x) => x.reference)!.reference } : {}), paymentMethod: input.paymentMethod, ...(input.payments?.length ? { payments: input.payments.map((p) => ({ reference: p.reference ?? "", method: p.method ?? "" })) } : {}), mt5Login: input.mt5Login, note: input.note }
     : { ...decided, reason: input.reason, ...(sentBack ? { sentBack: true } : {}) };
 
   // One decision per request, whoever gets there first — claimed for sending in the same write.

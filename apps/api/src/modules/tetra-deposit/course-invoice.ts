@@ -73,10 +73,29 @@ export interface MixedPart {
   /** As it was paid, when not in the invoice's currency. */
   original?: { currency: string; amountMinor: number; rate: number };
   receiptUrl: string;
+  /** Its own reference, where it was approved payment by payment (2026-12-08). */
+  reference?: string;
+}
+
+/** A method the approver picked for one payment, when it is one finance records. */
+const pickedMethod = (raw: unknown): PaymentMethod | null => {
+  const picked = String(raw ?? "");
+  return picked && (PAYMENT_METHODS as readonly string[]).includes(picked) && picked !== "easebuzz_emi" ? (picked as PaymentMethod) : null;
+};
+
+/**
+ * The method each of a request's payments is recorded with (2026-12-08): the approver's pick for that payment
+ * (`decided[i].method`), else what CS Portal called it. Empty for a request that states no payments.
+ */
+export function coursePartMethods(row: Row, decided?: unknown): PaymentMethod[] {
+  const list: any[] = Array.isArray(row?.payments) ? row.payments : [];
+  const picks: any[] = Array.isArray(decided) ? decided : Array.isArray(row?.decision?.payments) ? row.decision.payments : [];
+  return list.map((p, i) => pickedMethod(picks[i]?.method) ?? methodFor(p?.method));
 }
 
 /**
- * A course payment made in several currencies (CS Portal, the user, 2026-11-30: "1 payment in INR, 2 payment in AED"):
+ * A course payment made in several payments — in several currencies (CS Portal, the user, 2026-11-30: "1 payment in
+ * INR, 2 payment in AED") or, since 2026-12-08, several methods in one ("two payments, recorded as a single one"):
  * a part per payment — its own method, its share of what is recorded (by what each came to in AED at the request's
  * rates), and, when it isn't in the invoice's currency, what was paid in it — so rupees stay rupees (no VAT, into the
  * rupee account) and dirhams are dirhams. Null when it isn't that — one currency, parts whose values can't be had
@@ -86,13 +105,17 @@ export interface MixedPart {
 export function mixedParts(row: Row, recordedMinor: number): MixedPart[] | null {
   const list: any[] = Array.isArray(row?.payments) ? row.payments : [];
   if (row?.type !== "BONUS" || list.length < 2 || !(recordedMinor > 0)) return null;
-  if (new Set(list.map((p) => String(p?.currency ?? "").toUpperCase())).size < 2) return null;
   if (!list.every((p) => Number(p?.amountMinor) > 0)) return null;
+  const oneCurrency = new Set(list.map((p) => String(p?.currency ?? "").toUpperCase())).size === 1;
   const asked = Number(row?.amountMinor) || 0;
   if ((Number(row?.decision?.approvedAmountMinor ?? asked) || 0) !== asked) return null;
   // CS Portal's own values; worked out here when they didn't arrive (2026-12-08).
-  const values = list.every((p) => Number(p?.aedMinor) > 0) ? list.map((p) => Number(p.aedMinor)) : partValues(row, recordedMinor);
+  // All in one currency (2026-12-08): each part's share is its own amount.
+  const values = list.every((p) => Number(p?.aedMinor) > 0) ? list.map((p) => Number(p.aedMinor))
+    : oneCurrency ? list.map((p) => Number(p.amountMinor)) : partValues(row, recordedMinor);
   if (!values) return null;
+  const methods = coursePartMethods(row);
+  const picks: any[] = Array.isArray(row?.decision?.payments) ? row.decision.payments : [];
   const totalAed = values.reduce((s, v) => s + v, 0);
   const invoiceCurrency = courseCurrencyOf(row);
   let given = 0;
@@ -100,9 +123,11 @@ export function mixedParts(row: Row, recordedMinor: number): MixedPart[] | null 
     const amountMinor = i === list.length - 1 ? recordedMinor - given : Math.round((recordedMinor * values[i]!) / totalAed);
     given += amountMinor;
     const currency = String(p.currency).toUpperCase();
+    const reference = String(picks[i]?.reference ?? "").trim();
     return {
-      method: methodFor(p.method),
+      method: methods[i]!,
       amountMinor,
+      ...(reference ? { reference } : {}),
       ...(currency !== invoiceCurrency ? { original: { currency, amountMinor: Number(p.amountMinor), rate: amountMinor / Number(p.amountMinor) } } : {}),
       receiptUrl: String(p.receiptUrl ?? ""),
     };
@@ -139,8 +164,8 @@ export function partValues(row: Row, recordedMinor: number): number[] | null {
 /** For the request's history: paid in several currencies, yet recorded as one payment — so it is never silent. */
 export function unsplitNote(row: Row, parts: MixedPart[] | null): string {
   const list: any[] = Array.isArray(row?.payments) ? row.payments : [];
-  if (parts || row?.type !== "BONUS" || new Set(list.map((p) => String(p?.currency ?? "").toUpperCase())).size < 2) return "";
-  return ` — paid in several currencies (${list.map((p) => `${String(p?.currency ?? "").toUpperCase()} ${(Number(p?.amountMinor) || 0) / 100}`).join(" + ")}) but recorded as ONE payment: its parts could not be worked out; split it on the invoice by hand`;
+  if (parts || row?.type !== "BONUS" || list.length < 2) return "";
+  return ` — paid in several payments (${list.map((p) => `${String(p?.currency ?? "").toUpperCase()} ${(Number(p?.amountMinor) || 0) / 100}`).join(" + ")}) but recorded as ONE payment: its parts could not be worked out; split it on the invoice by hand`;
 }
 
 /** A course upgrade's payment, or a bonus's course payment with money paid now. */
@@ -523,7 +548,7 @@ export async function recordCoursePayment(row: Row, opts: { email?: boolean } = 
         method: part.method,
         amountMinor: part.amountMinor,
         paidOn,
-        reference: String(d.transactionId ?? ""),
+        reference: String((part as MixedPart).reference ?? d.transactionId ?? ""),
         notes: notes(parts ? `part ${i + 1} of ${parts.length}${part.original ? ` — ${formatMoney(part.original.amountMinor, part.original.currency)} as paid` : ""}` : ""),
         accountName: "",
         chargesMinor: 0,

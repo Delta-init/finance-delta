@@ -80,6 +80,8 @@ const tetraDepositSchema = new Schema({
     approvedAmountMinor: { type: Number },
     transactionId: { type: String },
     paymentMethod: { type: String },
+    /** Approved payment by payment (2026-12-08): each one's own reference and method, in the request's order. */
+    payments: { type: [new Schema({ reference: { type: String, default: "" }, method: { type: String, default: "" } }, { _id: false })], default: undefined },
     mt5Login: { type: String },
     note: { type: String },
     reason: { type: String },

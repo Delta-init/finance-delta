@@ -641,6 +641,64 @@ step("A two-currency course payment recorded as one payment is split by split-co
   check("…run again: nothing to do, still four", twice.exitCode === 0 && /nothing to do/.test(twice.stdout.toString()) && ((await Invoice.findById(one._id).lean<any>())?.payments?.length === 4));
 }
 
+step("Two payments in one currency are two payments, each with its own method and reference (2026-12-08)");
+{
+  // Card and USDT, both in dirhams — recorded as ONE crypto payment before.
+  const two = (code: string) => arrive({
+    type: "BONUS", amountMinor: 862_909, currency: "USD", amountOriginal: 31_668.75, amountCurrency: "AED", student: student(code), paymentMethod: "Card",
+    coursePayment: { product: "MSNR", kind: "partial", withBonus: true, bonusUsd: 3000, price: 91_850, priceCurrency: "AED", paidBeforeAed: 0, balanceAed: 60_181.25, paidTodayAed: 31_668.75, paidOn: "2026-12-08" },
+    payments: [
+      { method: "Card", currency: "AED", amountMinor: 825_000, receiptUrl: "https://files.e2e.test/card.png" },
+      { method: "USDT", currency: "AED", amountMinor: 2_341_875, receiptUrl: "https://files.e2e.test/usdt.png" },
+    ],
+  });
+  const decide = (id: string, over: Record<string, unknown>) =>
+    svc.decideTetraDeposit(auth as never, id, { decision: "approved", amountMinor: 862_909, transactionId: "", paymentMethod: "USDT", mt5Login: "", note: "", ...over } as never).then(() => "approved", (e: Error) => e.message);
+  const a = await two("STU-TWO-A");
+  check("a reference missing on one of them: refused, saying which", /Payment 1 \(Card\)/.test(await decide(a.id, { payments: [{ reference: "", method: "" }, { reference: "USDT-1", method: "" }] })));
+  check("the same reference on both: refused", /on two of these payments/.test(await decide(a.id, { payments: [{ reference: "SAME-1", method: "" }, { reference: "same-1", method: "" }] })));
+  check("one already on another payment: refused", /already on/.test(await decide(a.id, { payments: [{ reference: "TX-SPLIT-1", method: "" }, { reference: "USDT-1", method: "" }] })));
+  check("too few references: refused", /2 payments/.test(await decide(a.id, { payments: [{ reference: "CARD-1", method: "" }] })));
+  check("another amount than was asked: refused, to be sent back", /send it back/.test(await decide(a.id, { amountMinor: 800_000, payments: [{ reference: "CARD-1", method: "" }, { reference: "USDT-1", method: "" }] })));
+  check("still waiting after the refusals", (await row(a.id))?.status === "pending");
+  check("approved payment by payment", (await decide(a.id, { payments: [{ reference: "CARD-1", method: "" }, { reference: "USDT-1", method: "" }] })) === "approved");
+  const ia = await invoiceOf(a.id);
+  const pa: any[] = ia?.payments ?? [];
+  check("two payments on the invoice: card AED 8,250 and crypto AED 23,418.75", pa.length === 2 && pa[0].method === "card" && pa[0].amountMinor === 825_000 && pa[1].method === "crypto" && pa[1].amountMinor === 2_341_875, j(pa.map((x) => [x.method, x.amountMinor])));
+  check("…each its own reference, receipt number and proof", pa[0].reference === "CARD-1" && pa[1].reference === "USDT-1" && pa[0].receiptNumber && pa[1].receiptNumber && pa[0].receiptNumber !== pa[1].receiptNumber
+    && pa[0].proofUrl === "https://files.e2e.test/card.png" && pa[1].proofUrl === "https://files.e2e.test/usdt.png", j(pa.map((x) => [x.reference, x.receiptNumber, x.proofUrl])));
+  check("…the invoice paid by their sum, and CS Portal told the first reference", ia?.amountPaidMinor === 3_166_875 && (await row(a.id))?.decision?.transactionId === "CARD-1", j([ia?.amountPaidMinor, (await row(a.id))?.decision?.transactionId]));
+  // The approver changes one payment's method; cash needs no reference.
+  const b = await two("STU-TWO-B");
+  check("a method changed on its row, and cash with no reference", (await decide(b.id, { payments: [{ reference: "", method: "cash" }, { reference: "USDT-2", method: "bank_transfer" }] })) === "approved");
+  const pb: any[] = (await invoiceOf(b.id))?.payments ?? [];
+  check("…recorded as cash and bank transfer", pb.length === 2 && pb[0].method === "cash" && pb[1].method === "bank_transfer" && pb[1].reference === "USDT-2", j(pb.map((x) => [x.method, x.reference])));
+  // An older screen sends one transaction ID and no rows: still two payments, by what CS Portal called them.
+  const c = await two("STU-TWO-C");
+  check("an older screen (one transaction ID): approved", (await decide(c.id, { transactionId: "OLD-SCREEN-1" })) === "approved");
+  const pc: any[] = (await invoiceOf(c.id))?.payments ?? [];
+  check("…still two payments, card and crypto", pc.length === 2 && pc[0].method === "card" && pc[1].method === "crypto" && pc[0].amountMinor + pc[1].amountMinor === 3_166_875, j(pc.map((x) => [x.method, x.amountMinor, x.reference])));
+
+  // As finance recorded it before: one crypto payment — put right by the script, each part given its reference.
+  const d = await two("STU-TWO-D");
+  await decide(d.id, { transactionId: "USDT-4" });
+  const id4 = await invoiceOf(d.id);
+  await svc.takeOffRecordedPayments(await row(d.id));
+  await recordPayment(ORG, String(id4._id), { method: "crypto", amountMinor: 3_166_875, paidOn: "2026-12-08", reference: "USDT-4", notes: "", accountName: "", chargesMinor: 0 } as never,
+    undefined, { externalRef: `tetra:${(await row(d.id)).externalId}`, proofUrl: "https://files.e2e.test/usdt.png" });
+  check("as it was recorded before: one crypto payment", (await Invoice.findById(id4._id).lean<any>())?.payments?.length === 1);
+  const run = (...extra: string[]) => Bun.spawnSync(["bun", "--no-env-file", "src/scripts/split-course-payment.ts", "--invoice", String(id4.invoiceNumber), ...extra], { env: process.env as Record<string, string> });
+  const bad = run("--refs", "CARD-4", "--write");
+  check("the script with too few --refs: refused, nothing changed", bad.exitCode !== 0 && (await Invoice.findById(id4._id).lean<any>())?.payments?.length === 1);
+  const shown = run("--refs", "CARD-4,USDT-4");
+  check("shown only: both parts with their references, nothing changed", shown.exitCode === 0 && /ref CARD-4/.test(shown.stdout.toString()) && /ref USDT-4/.test(shown.stdout.toString()) && (await Invoice.findById(id4._id).lean<any>())?.payments?.length === 1, shown.stdout.toString().slice(-400) + shown.stderr.toString().slice(-300));
+  const done = run("--refs", "CARD-4,USDT-4", "--write");
+  const pd: any[] = (await Invoice.findById(id4._id).lean<any>())?.payments ?? [];
+  check("--write: card AED 8,250 ref CARD-4 and crypto AED 23,418.75 ref USDT-4", done.exitCode === 0 && pd.length === 2 && pd[0].method === "card" && pd[0].amountMinor === 825_000 && pd[0].reference === "CARD-4"
+    && pd[1].method === "crypto" && pd[1].amountMinor === 2_341_875 && pd[1].reference === "USDT-4", done.stdout.toString().slice(-400) + done.stderr.toString().slice(-400) + j(pd.map((x) => [x.method, x.amountMinor, x.reference])));
+  check("…the request keeps each payment's reference", j(((await row(d.id))?.decision?.payments ?? []).map((x: any) => x.reference)) === j(["CARD-4", "USDT-4"]));
+}
+
 await mongoose.disconnect();
 await tc.close();
 console.log(`\n${failures ? "\x1b[31m" : "\x1b[32m"}${checks - failures}/${checks} checks passed\x1b[0m`);

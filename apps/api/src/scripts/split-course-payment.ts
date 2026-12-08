@@ -1,8 +1,8 @@
 /**
  * A CS Portal course payment paid in two currencies that was recorded as ONE payment, put right (the user,
  * 2026-12-08: rupees by transfer and dirhams by link, shown on the invoice as one rupee payment). It happened to a
- * request that reached finance without each part's AED value (aedMinor) — then course-invoice.ts mixedParts has
- * nothing to split by, and the whole amount is recorded with the request's main method.
+ * request that reached finance without each part's AED value (aedMinor), before finance worked those out itself
+ * (course-invoice.ts partValues, 2026-12-08): the whole amount was recorded with the request's main method.
  *
  * What this does, for the request behind one invoice:
  *   1. works out each part's AED value: a part in the invoice's currency is its own amount; the parts in the other
@@ -26,7 +26,7 @@ import mongoose from "mongoose";
 import { formatMoney } from "@delta/shared";
 import { TetraDepositModel } from "../modules/tetra-deposit/tetra-deposit.model";
 import { Invoice } from "../modules/invoice/invoice.model";
-import { coursePaymentAedMinor, courseCurrencyOf, mixedParts, recordCoursePayment } from "../modules/tetra-deposit/course-invoice";
+import { coursePaymentAedMinor, courseCurrencyOf, mixedParts, partValues, recordCoursePayment } from "../modules/tetra-deposit/course-invoice";
 import { takeOffRecordedPayments } from "../modules/tetra-deposit/tetra-deposit.service";
 import { assertLineMovable } from "../modules/invoice/payment-bank";
 
@@ -60,22 +60,14 @@ try {
   const ref = `tetra:${row.externalId}`;
   const ours = (inv.payments ?? []).filter((p: any) => p.externalRef === ref || String(p.externalRef ?? "").startsWith(`${ref}#`));
 
-  // 1. Each part's AED value: its own amount in the invoice's currency; the others share the rest by their size.
+  // 1. Each part's AED value, as an approval today works it out (course-invoice.ts partValues).
   const recorded = coursePaymentAedMinor(row);
-  const own = list.filter((p) => currencyOf(p) === invoiceCurrency).reduce((s, p) => s + Number(p.amountMinor), 0);
   const others = list.filter((p) => currencyOf(p) !== invoiceCurrency);
-  const othersTotal = others.reduce((s, p) => s + Number(p.amountMinor), 0);
-  const rest = recorded - own;
-  if (!(rest > 0)) stop(`Its ${invoiceCurrency} payments alone (${formatMoney(own, invoiceCurrency)}) are not less than what was recorded (${formatMoney(recorded, invoiceCurrency)})`);
-  let given = 0, seen = 0;
-  const aedMinor = list.map((p) => {
-    if (currencyOf(p) === invoiceCurrency) return Number(p.amountMinor);
-    seen += 1;
-    const share = seen === others.length ? rest - given : Math.round((rest * Number(p.amountMinor)) / othersTotal);
-    given += share;
-    return share;
-  });
-  const parts = mixedParts({ ...row, payments: list.map((p, i) => ({ ...p, aedMinor: aedMinor[i] })) }, recorded);
+  const othersTotal = others.reduce((t, p) => t + Number(p.amountMinor), 0);
+  const aedMinor = list.every((p) => Number(p.aedMinor) > 0) ? list.map((p) => Number(p.aedMinor)) : partValues(row, recorded);
+  if (!aedMinor) stop(`Its ${invoiceCurrency} payments alone are not less than what was recorded (${formatMoney(recorded, invoiceCurrency)})`);
+  const rest = others.reduce((t, p) => t + aedMinor![list.indexOf(p)]!, 0);
+  const parts = mixedParts({ ...row, payments: list.map((p, i) => ({ ...p, aedMinor: aedMinor![i] })) }, recorded);
   if (!parts || parts.reduce((s, p) => s + p.amountMinor, 0) !== recorded) stop("The parts could not be worked out to the recorded amount");
 
   console.log(`${number} · ${inv.status} · total ${formatMoney(inv.totalMinor ?? 0, invoiceCurrency)} · request ${row.externalId} (${row.coursePayment?.product ?? ""})`);
@@ -99,7 +91,7 @@ try {
   console.log(`\nCopy before: ${file}`);
 
   // 2. The parts' AED values onto the request.
-  await TetraDepositModel.updateOne({ _id: row._id }, { $set: Object.fromEntries(aedMinor.map((v, i) => [`payments.${i}.aedMinor`, v])) });
+  await TetraDepositModel.updateOne({ _id: row._id }, { $set: Object.fromEntries(aedMinor!.map((v, i) => [`payments.${i}.aedMinor`, v])) });
   // 3. The one payment off the invoice; the request no longer points at it.
   const removed = await takeOffRecordedPayments(row);
   await TetraDepositModel.updateOne({ _id: row._id }, {

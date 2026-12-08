@@ -41,7 +41,7 @@ const { Invoice } = await import("../modules/invoice/invoice.model");
 const { Customer } = await import("../modules/customer/customer.model");
 const { TetraDepositModel } = await import("../modules/tetra-deposit/tetra-deposit.model");
 const svc = await import("../modules/tetra-deposit/tetra-deposit.service");
-const { createInvoice } = await import("../modules/invoice/invoice.service");
+const { createInvoice, recordPayment } = await import("../modules/invoice/invoice.service");
 const { findOrCreateCustomer } = await import("../modules/customer/customer.service");
 const { backfillCourseInvoices } = await import("./course-invoice-backfill");
 
@@ -581,8 +581,32 @@ step("A two-currency course payment recorded as one payment is split by split-co
     ],
   });
   await approve(mixed.id, 297_882, "TX-SPLIT-1");
+  // Since 2026-12-08 finance works the parts out itself when their AED values didn't arrive.
+  const direct = await invoiceOf(mixed.id);
+  const dp: any[] = direct?.payments ?? [];
+  check("approved without the parts' AED values: finance works them out — four payments, adding up, paid", dp.length === 4
+    && dp.reduce((t, p) => t + p.amountMinor, 0) === 1_093_225 && direct?.balanceMinor === 0, j(dp.map((p) => [p.method, p.amountMinor])));
+  check("…rupees 3,939.69 + 1,969.84 + 3,545.72 as paid, the dirhams 1,477 by their own method", j(dp.map((p) => p.amountMinor)) === j([393_969, 196_984, 354_572, 147_700])
+    && dp.slice(0, 3).every((p) => p.method === "inr_bank_account" && p.original?.currency === "INR") && dp[3].method !== "inr_bank_account" && !dp[3].original, j(dp.map((p) => [p.method, p.amountMinor, p.original?.amountMinor])));
+  check("…nothing in its history about one payment", !((await row(mixed.id))?.events ?? []).some((e: any) => /ONE payment/.test(e.text)));
+  // Neither currency is the invoice's: it can't be worked out — one payment, and the history says so.
+  const odd = await arrive({
+    type: "BONUS", amountMinor: 100_000, currency: "USD", amountOriginal: 3670, amountCurrency: "AED", student: student("STU-ODD"), paymentMethod: "INR TRANSFER",
+    coursePayment: { product: "MSNR", kind: "full", withBonus: true, bonusUsd: 1000, price: 1000, priceCurrency: "USD", paidBeforeAed: 0, balanceAed: 0, paidTodayAed: 3670, paidOn: "2026-11-30" },
+    payments: [
+      { method: "INR TRANSFER", currency: "INR", amountMinor: 5_000_000, receiptUrl: "https://files.e2e.test/e.png" },
+      { method: "Bank transfer", currency: "USD", amountMinor: 50_000, receiptUrl: "https://files.e2e.test/f.png" },
+    ],
+  });
+  await approve(odd.id, 100_000, "TX-SPLIT-ODD");
+  check("rupees and dollars on a dirham invoice: one payment as before, and the request's history says it was not split",
+    (await invoiceOf(odd.id))?.payments?.length === 1 && ((await row(odd.id))?.events ?? []).some((e: any) => /INR 50000 \+ USD 500\) but recorded as ONE payment/.test(e.text)), j(((await row(odd.id))?.events ?? []).map((e: any) => e.text)));
+  // The script's case — recorded as ONE payment before that: put back so here, as the older finance left it.
+  await svc.takeOffRecordedPayments(await row(mixed.id));
+  await recordPayment(ORG, String(direct._id), { method: "inr_bank_account", amountMinor: 1_093_225, paidOn: "2026-11-30", reference: "TX-SPLIT-1", notes: "", accountName: "", chargesMinor: 0 } as never,
+    undefined, { externalRef: `tetra:${(await row(mixed.id)).externalId}`, proofUrl: "https://files.e2e.test/a.png" });
   const one = await invoiceOf(mixed.id);
-  check("without the parts' AED values it is recorded as one rupee payment", one?.payments?.length === 1 && one.payments[0].method === "inr_bank_account" && one.payments[0].amountMinor === 1_093_225, j(one?.payments?.map((p: any) => [p.method, p.amountMinor])));
+  check("as the older finance recorded it: one rupee payment", one?.payments?.length === 1 && one.payments[0].method === "inr_bank_account" && one.payments[0].amountMinor === 1_093_225, j(one?.payments?.map((p: any) => [p.method, p.amountMinor])));
   const run = (...extra: string[]) => Bun.spawnSync(["bun", "--no-env-file", "src/scripts/split-course-payment.ts", "--invoice", String(one.invoiceNumber), ...extra], { env: process.env as Record<string, string> });
   const shown = run();
   const same = await Invoice.findById(one._id).lean<any>();

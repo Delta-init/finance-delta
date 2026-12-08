@@ -19,6 +19,7 @@ import {
   createPspSettlementSchema,
   checkStatementSchema,
   addStatementLineSchema,
+  setBalanceSchema,
 } from "@delta/shared";
 import { authenticate } from "../../middleware/auth";
 import { requirePermission } from "../../middleware/rbac";
@@ -51,6 +52,10 @@ router.delete("/:id/psp/settlements/:settlementId", requirePermission("banking:w
 router.post("/", requirePermission("banking:write"), validateBody(createBankAccountSchema), c.createAccount);
 router.patch("/:id", requirePermission("banking:write"), validateBody(updateBankAccountSchema), c.updateAccount);
 router.post("/:id/deactivate", requirePermission("banking:write"), c.deactivateAccount);
+// Set balance (2026-12-08): its own permission — it says what an account holds, over what its lines add up to.
+router.get("/:id/balance-points/preview", requirePermission("banking:set_balance"), c.previewSetBalance);
+router.post("/:id/balance-points", requirePermission("banking:set_balance"), validateBody(setBalanceSchema), c.setBalance);
+router.delete("/:id/balance-points/:pointId", requirePermission("banking:set_balance"), c.removeSetBalance);
 
 // Transactions
 router.get("/:id/transactions", requirePermission("banking:read"), c.listTransactions);

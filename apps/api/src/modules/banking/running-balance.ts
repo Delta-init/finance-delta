@@ -29,11 +29,23 @@ export interface BalanceRow {
   runningBalanceMinor: number;
 }
 
+/**
+ * A set balance (2026-12-08): from `atMs` — the start of a day — the account holds `balanceMinor`, whatever the lines
+ * before add up to. Lines dated that day or later count on top of it; the ones before keep the balance they had.
+ */
+export interface BalancePoint {
+  id: string;
+  atMs: number;
+  balanceMinor: number;
+}
+
 export interface BalanceResult {
   /** Only the rows whose stored balance is now wrong. */
   changed: { id: string; runningBalanceMinor: number }[];
   /** The account's balance once every transaction is applied. */
   closingBalanceMinor: number;
+  /** Each set balance with what the books said just before it. */
+  points: { id: string; bookMinor: number }[];
 }
 
 /** Date first, then insertion order, so the sequence is total and stable. */
@@ -44,13 +56,26 @@ export function compareRows(a: BalanceRow, b: BalanceRow): number {
 export function computeRunningBalances(
   openingBalanceMinor: number,
   rows: BalanceRow[],
+  points: BalancePoint[] = [],
 ): BalanceResult {
   const ordered = [...rows].sort(compareRows);
+  const sets = [...points].sort((a, b) => a.atMs - b.atMs);
 
   let balance = openingBalanceMinor;
+  let next = 0;
   const changed: { id: string; runningBalanceMinor: number }[] = [];
+  const booked: { id: string; bookMinor: number }[] = [];
+  /** Every set balance due by `ms` takes over, remembering what it replaced. */
+  const take = (ms: number) => {
+    while (next < sets.length && sets[next]!.atMs <= ms) {
+      booked.push({ id: sets[next]!.id, bookMinor: balance });
+      balance = sets[next]!.balanceMinor;
+      next += 1;
+    }
+  };
 
   for (const row of ordered) {
+    take(row.dateMs);
     balance += row.amountMinor;
     // Only what actually moved, so a correction near the end of a long history
     // writes a handful of rows rather than all of them.
@@ -58,6 +83,17 @@ export function computeRunningBalances(
       changed.push({ id: row.id, runningBalanceMinor: balance });
     }
   }
+  // Set after the last line: nothing counts on top of it yet.
+  take(Number.POSITIVE_INFINITY);
 
-  return { changed, closingBalanceMinor: balance };
+  return { changed, closingBalanceMinor: balance, points: booked };
+}
+
+/**
+ * A balance read off the last line by some day, put right for a set balance that falls after that line and by that
+ * day — no line carries it yet. `lastRowMs` is null when there is no line at all (then `value` is the opening balance).
+ */
+export function withSetBalances(points: BalancePoint[], lastRowMs: number | null, byMs: number, value: number): number {
+  const due = points.filter((p) => p.atMs <= byMs && (lastRowMs === null || p.atMs > lastRowMs)).sort((a, b) => a.atMs - b.atMs);
+  return due.length ? due[due.length - 1]!.balanceMinor : value;
 }

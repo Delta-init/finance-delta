@@ -20,6 +20,9 @@ import type {
   UpdateReconciliationInput,
   EditReconciliationInput,
   CashCountInput,
+  SetBalanceInput,
+  SetBalancePreview,
+  BalancePoint as BalancePointDTO,
 } from "@delta/shared";
 import { fingerprint, compareCashCount } from "@delta/shared";
 import { lateView } from "../late-entry/late-entry.model";
@@ -28,7 +31,7 @@ import { AppError } from "../../lib/http";
 import { buildSort, pageMeta, searchOr, skipFor } from "../../lib/paginate";
 import { BankAccount, type BankAccountDoc } from "./bank-account.model";
 import { BankTransaction, type BankTransactionDoc } from "./bank-transaction.model";
-import { computeRunningBalances, type BalanceRow } from "./running-balance";
+import { computeRunningBalances, withSetBalances, type BalancePoint, type BalanceRow } from "./running-balance";
 import { ReconciliationSession, type ReconciliationSessionDoc } from "./reconciliation.model";
 import { lineOwner } from "./line-owner";
 
@@ -36,6 +39,20 @@ function dateOnly(d: Date | undefined): string {
   if (!d) return "";
   return d.toISOString().slice(0, 10);
 }
+
+/** A stored set balance as the balance count takes it. */
+type StoredPoint = { _id: Types.ObjectId; date: string; when?: string; countsFrom: Date; balanceMinor: number; bookMinor?: number; reason?: string; byName?: string; at?: Date };
+const storedPoints = (doc: unknown): StoredPoint[] => ((doc as { balancePoints?: StoredPoint[] } | null)?.balancePoints ?? []);
+const pointsOf = (doc: unknown): BalancePoint[] =>
+  storedPoints(doc).map((p) => ({ id: String(p._id), atMs: new Date(p.countsFrom).getTime(), balanceMinor: p.balanceMinor }));
+/** Newest first, as the screen lists them. */
+const pointsDTO = (doc: unknown): BalancePointDTO[] =>
+  storedPoints(doc)
+    .map((p) => ({
+      id: String(p._id), date: p.date, when: (p.when === "end" ? "end" : "start") as "start" | "end", countsFrom: dateOnly(new Date(p.countsFrom)),
+      balanceMinor: p.balanceMinor, bookMinor: p.bookMinor ?? 0, reason: p.reason ?? "", byName: p.byName ?? "", at: (p.at ?? new Date(0)).toISOString(),
+    }))
+    .sort((a, b) => (a.countsFrom < b.countsFrom ? 1 : a.countsFrom > b.countsFrom ? -1 : 0));
 
 function accountToDTO(doc: BankAccountDoc): BankAccountDTO {
   return {
@@ -60,6 +77,7 @@ function accountToDTO(doc: BankAccountDoc): BankAccountDTO {
       | number
       | undefined,
     notes: (doc.notes as string) ?? "",
+    balancePoints: pointsDTO(doc),
     psp: pspDTO((doc as unknown as { psp?: Record<string, unknown> | null }).psp),
     createdAt: (doc as unknown as { createdAt: Date }).createdAt.toISOString(),
   };
@@ -440,7 +458,8 @@ export async function recalculateRunningBalances(
     runningBalanceMinor: t.runningBalanceMinor ?? 0,
   }));
 
-  const { changed, closingBalanceMinor } = computeRunningBalances(account.openingBalanceMinor ?? 0, rows);
+  // Set balances (2026-12-08): the count starts again from each one.
+  const { changed, closingBalanceMinor, points } = computeRunningBalances(account.openingBalanceMinor ?? 0, rows, pointsOf(account));
 
   if (changed.length) {
     await BankTransaction.bulkWrite(
@@ -453,7 +472,103 @@ export async function recalculateRunningBalances(
     );
   }
   await BankAccount.updateOne({ _id: accountId }, { $set: { currentBalanceMinor: closingBalanceMinor } });
+  // What the books said before each set balance, kept current: an earlier line edited moves it.
+  const stored = new Map(storedPoints(account).map((p) => [String(p._id), p.bookMinor ?? 0]));
+  for (const p of points) {
+    if (stored.get(p.id) !== p.bookMinor) {
+      await BankAccount.updateOne({ _id: accountId, "balancePoints._id": new Types.ObjectId(p.id) }, { $set: { "balancePoints.$.bookMinor": p.bookMinor } });
+    }
+  }
   return closingBalanceMinor;
+}
+
+/* ── Set balance (2026-12-08) ─────────────────────────────────────────────── */
+
+const DAY_MS = 86_400_000;
+/** The first day whose lines count on top: the day itself for "start", the next for "end". */
+const countsFromOf = (input: { date: string; when?: "start" | "end" }): Date =>
+  new Date(Date.parse(`${input.date}T00:00:00.000Z`) + (input.when === "end" ? DAY_MS : 0));
+
+/** The account's lines as the balance count takes them. */
+async function balanceRows(orgId: string, accountId: Types.ObjectId): Promise<BalanceRow[]> {
+  const txs = await BankTransaction.find({ accountId, organizationId: new Types.ObjectId(orgId) })
+    .select("date amountMinor runningBalanceMinor createdAt").lean();
+  return txs.map((t) => ({
+    id: String(t._id), dateMs: new Date(t.date).getTime(), seq: t.createdAt ? new Date(t.createdAt as Date).getTime() : 0,
+    amountMinor: t.amountMinor, runningBalanceMinor: t.runningBalanceMinor ?? 0,
+  }));
+}
+
+/** Refused where a completed reconciliation already covers the day: its figures would move under it. */
+async function assertNotReconciled(orgId: string, accountId: string, countsFrom: Date, doing: string): Promise<void> {
+  const reconciledTo = await lastReconciledDay(orgId, accountId);
+  if (reconciledTo && dateOnly(countsFrom) <= reconciledTo) {
+    throw new AppError("CONFLICT", `This account is reconciled up to ${reconciledTo} — ${doing} on or before that day would move figures already reconciled. Pick a later day, or reopen the reconciliation first.`);
+  }
+}
+
+/**
+ * What setting it would do, before it is done: what the books say at that point, the balance now, and the balance
+ * after — the set figure plus the lines from that day on.
+ */
+export async function previewSetBalance(orgId: string, id: string, input: { date: string; when?: "start" | "end"; balanceMinor?: number }): Promise<SetBalancePreview> {
+  if (!Types.ObjectId.isValid(id)) throw new AppError("NOT_FOUND", "Bank account not found");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new AppError("VALIDATION_ERROR", "date is YYYY-MM-DD");
+  const account = await BankAccount.findOne({ _id: new Types.ObjectId(id), organizationId: new Types.ObjectId(orgId) }).lean();
+  if (!account) throw new AppError("NOT_FOUND", "Bank account not found");
+  const at = countsFromOf(input);
+  const rows = await balanceRows(orgId, account._id as Types.ObjectId);
+  // One already set for that day is the one being replaced: left out, so the books' own figure shows.
+  const others = pointsOf(account).filter((p) => p.atMs !== at.getTime());
+  const probe = { id: "probe", atMs: at.getTime(), balanceMinor: input.balanceMinor ?? 0 };
+  const withIt = computeRunningBalances(account.openingBalanceMinor ?? 0, rows, [...others, probe]);
+  return {
+    countsFrom: dateOnly(at),
+    bookMinor: withIt.points.find((p) => p.id === "probe")?.bookMinor ?? 0,
+    currentBalanceMinor: (account.currentBalanceMinor as number) ?? 0,
+    nextBalanceMinor: withIt.closingBalanceMinor,
+  };
+}
+
+/**
+ * Set balance: on that day the account holds this figure, and the count goes on from there. Nothing is deleted — the
+ * lines before keep the balances they had and are simply not counted any more. One per day: set again for the same
+ * day, it replaces the one there. Kept with who set it, when and why.
+ */
+export async function setBalance(orgId: string, id: string, input: SetBalanceInput, actor: { userId: string }): Promise<BankAccountDTO> {
+  if (!Types.ObjectId.isValid(id)) throw new AppError("NOT_FOUND", "Bank account not found");
+  const filter = { _id: new Types.ObjectId(id), organizationId: new Types.ObjectId(orgId) };
+  const account = await BankAccount.findOne(filter).lean();
+  if (!account) throw new AppError("NOT_FOUND", "Bank account not found");
+  const at = countsFromOf(input);
+  if (at.getTime() > Date.now() + DAY_MS) throw new AppError("VALIDATION_ERROR", "A balance can't be set for a day that hasn't come");
+  await assertNotReconciled(orgId, id, at, "setting a balance");
+  const { User } = await import("../user/user.model");
+  const user = Types.ObjectId.isValid(actor.userId) ? await User.findById(actor.userId).select("name").lean<{ name?: string }>() : null;
+  await BankAccount.updateOne(filter, { $pull: { balancePoints: { countsFrom: at } } });
+  await BankAccount.updateOne(filter, {
+    $push: {
+      balancePoints: {
+        date: input.date, when: input.when ?? "start", countsFrom: at, balanceMinor: input.balanceMinor, bookMinor: 0,
+        reason: input.reason, byId: Types.ObjectId.isValid(actor.userId) ? new Types.ObjectId(actor.userId) : undefined, byName: user?.name ?? "", at: new Date(),
+      },
+    },
+  });
+  await recalculateRunningBalances(orgId, filter._id);
+  return accountToDTO((await BankAccount.findOne(filter))!);
+}
+
+/** A set balance taken off: the count is as it was without it. */
+export async function removeSetBalance(orgId: string, id: string, pointId: string): Promise<BankAccountDTO> {
+  if (!Types.ObjectId.isValid(id) || !Types.ObjectId.isValid(pointId)) throw new AppError("NOT_FOUND", "Not found");
+  const filter = { _id: new Types.ObjectId(id), organizationId: new Types.ObjectId(orgId) };
+  const account = await BankAccount.findOne(filter).lean();
+  const point = storedPoints(account).find((p) => String(p._id) === pointId);
+  if (!account || !point) throw new AppError("NOT_FOUND", "That set balance is not on this account");
+  await assertNotReconciled(orgId, id, new Date(point.countsFrom), "taking a set balance off");
+  await BankAccount.updateOne(filter, { $pull: { balancePoints: { _id: new Types.ObjectId(pointId) } } });
+  await recalculateRunningBalances(orgId, filter._id);
+  return accountToDTO((await BankAccount.findOne(filter))!);
 }
 
 /**
@@ -1120,16 +1235,18 @@ export async function listTransactions(
 export async function transactionSummary(orgId: string, accountId: string, query: BankTransactionQuery): Promise<BankTransactionSummary> {
   if (!Types.ObjectId.isValid(accountId)) throw new AppError("NOT_FOUND", "Bank account not found");
   const org = new Types.ObjectId(orgId), acc = new Types.ObjectId(accountId);
-  const account = await BankAccount.findOne({ _id: acc, organizationId: org }).select("openingBalanceMinor currency").lean<{ openingBalanceMinor?: number; currency?: string }>();
+  const account = await BankAccount.findOne({ _id: acc, organizationId: org }).select("openingBalanceMinor currency balancePoints").lean<{ openingBalanceMinor?: number; currency?: string }>();
   if (!account) throw new AppError("NOT_FOUND", "Bank account not found");
+  const sets = pointsOf(account);
   const filter = await transactionFilter(orgId, accountId, query);
   const day = (v?: string) => (v && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null);
   const from = day(query.dateFrom), to = day(query.dateTo);
 
-  const balanceBy = async (date: Record<string, Date> | null) => {
+  // `byMs`: a set balance (2026-12-08) falling after the last line and by that moment is the balance then.
+  const balanceBy = async (date: Record<string, Date> | null, byMs: number) => {
     const last = await BankTransaction.findOne({ organizationId: org, accountId: acc, ...(date ? { date } : {}) })
-      .sort({ date: -1, createdAt: -1, _id: -1 }).select("runningBalanceMinor").lean<{ runningBalanceMinor?: number }>();
-    return last?.runningBalanceMinor ?? account.openingBalanceMinor ?? 0;
+      .sort({ date: -1, createdAt: -1, _id: -1 }).select("runningBalanceMinor date").lean<{ runningBalanceMinor?: number; date?: Date }>();
+    return withSetBalances(sets, last?.date ? new Date(last.date).getTime() : null, byMs, last?.runningBalanceMinor ?? account.openingBalanceMinor ?? 0);
   };
   const [sums, startBalanceMinor, endBalanceMinor] = await Promise.all([
     BankTransaction.aggregate<{ count: number; inMinor: number; inCount: number; outMinor: number; outCount: number }>([
@@ -1145,8 +1262,8 @@ export async function transactionSummary(orgId: string, accountId: string, query
         },
       },
     ]),
-    from ? balanceBy({ $lt: new Date(`${from}T00:00:00.000Z`) }) : Promise.resolve(account.openingBalanceMinor ?? 0),
-    balanceBy(to ? { $lte: new Date(`${to}T23:59:59.999Z`) } : null),
+    from ? balanceBy({ $lt: new Date(`${from}T00:00:00.000Z`) }, Date.parse(`${from}T00:00:00.000Z`)) : Promise.resolve(account.openingBalanceMinor ?? 0),
+    balanceBy(to ? { $lte: new Date(`${to}T23:59:59.999Z`) } : null, to ? Date.parse(`${to}T23:59:59.999Z`) : Number.POSITIVE_INFINITY),
   ]);
   const s = sums[0] ?? { count: 0, inMinor: 0, inCount: 0, outMinor: 0, outCount: 0 };
   return {
@@ -1317,7 +1434,7 @@ async function lastReconciledDay(orgId: string, accountId: string): Promise<stri
 export async function reconciliationOpening(orgId: string, accountId: string, periodFrom: string): Promise<ReconciliationOpening> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(periodFrom)) throw new AppError("VALIDATION_ERROR", "from is YYYY-MM-DD");
   const org = new Types.ObjectId(orgId), acc = new Types.ObjectId(accountId);
-  const account = await BankAccount.findOne({ _id: acc, organizationId: org }).select("openingBalanceMinor").lean<{ openingBalanceMinor?: number }>();
+  const account = await BankAccount.findOne({ _id: acc, organizationId: org }).select("openingBalanceMinor balancePoints").lean<{ openingBalanceMinor?: number }>();
   if (!account) throw new AppError("NOT_FOUND", "Bank account not found");
   const reconciledTo = await lastReconciledDay(orgId, accountId);
   const before = prevDay(periodFrom);
@@ -1327,8 +1444,10 @@ export async function reconciliationOpening(orgId: string, accountId: string, pe
   }).sort({ completedAt: -1 }).select("statementBalanceMinor").lean<{ statementBalanceMinor: number }>();
   if (ending) return { periodFrom, openingBalanceMinor: ending.statementBalanceMinor, source: "last_reconciliation", reconciledTo };
   const last = await BankTransaction.findOne({ organizationId: org, accountId: acc, date: { $lt: new Date(`${periodFrom}T00:00:00.000Z`) } })
-    .sort({ date: -1, _id: -1 }).select("runningBalanceMinor").lean<{ runningBalanceMinor?: number }>();
-  return { periodFrom, openingBalanceMinor: last?.runningBalanceMinor ?? account.openingBalanceMinor ?? 0, source: "book", reconciledTo };
+    .sort({ date: -1, _id: -1 }).select("runningBalanceMinor date").lean<{ runningBalanceMinor?: number; date?: Date }>();
+  // A balance set (2026-12-08) after that line and by the period's first day is what the period opens at.
+  const book = withSetBalances(pointsOf(account), last?.date ? new Date(last.date).getTime() : null, Date.parse(`${periodFrom}T00:00:00.000Z`), last?.runningBalanceMinor ?? account.openingBalanceMinor ?? 0);
+  return { periodFrom, openingBalanceMinor: book, source: "book", reconciledTo };
 }
 
 /**

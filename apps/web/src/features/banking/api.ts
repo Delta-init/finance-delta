@@ -25,6 +25,8 @@ import type {
   AddStatementLineInput,
   BulkDeleteTransactionsResult,
   ExpenseCandidates,
+  SetBalanceInput,
+  SetBalancePreview,
 } from "@delta/shared";
 import { api, qs, type QueryParams } from "@/lib/api";
 
@@ -92,6 +94,36 @@ export function useDeactivateBankAccount(id: string) {
   return useMutation({
     meta: { skipToast: true },
     mutationFn: () => api.post<BankAccount>(`bank-accounts/${id}/deactivate`),
+    onSuccess: () => refreshAccount(qc),
+  });
+}
+
+// ── Set balance (2026-12-08) ──────────────────────────────────────────────────
+
+export function useSetBalancePreview(id: string, params: { date: string; when: "start" | "end"; balanceMinor: number }, enabled: boolean) {
+  return useQuery({
+    queryKey: [...ACCOUNTS_KEY, id, "set-balance-preview", params],
+    queryFn: () => api.get<SetBalancePreview>(`bank-accounts/${id}/balance-points/preview${qs(params)}`),
+    placeholderData: (prev) => prev,
+    enabled: !!id && enabled,
+    retry: false,
+  });
+}
+
+export function useSetBalance(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: { skipToast: true },
+    mutationFn: (input: SetBalanceInput) => api.post<BankAccount>(`bank-accounts/${id}/balance-points`, input),
+    onSuccess: () => refreshAccount(qc),
+  });
+}
+
+export function useRemoveSetBalance(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: { skipToast: true },
+    mutationFn: (pointId: string) => api.del<BankAccount>(`bank-accounts/${id}/balance-points/${pointId}`),
     onSuccess: () => refreshAccount(qc),
   });
 }

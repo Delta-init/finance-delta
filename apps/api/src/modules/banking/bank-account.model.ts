@@ -25,6 +25,27 @@ const bankAccountSchema = new Schema(
     lastReconciledAt: { type: Date },
     lastReconciledStatementBalanceMinor: { type: Number },
     notes: { type: String, default: "" },
+    /**
+     * Set balances (2026-12-08): on `countsFrom` (the start of that day) the account holds `balanceMinor`; lines dated
+     * that day or later count on top, the ones before keep their own. `date` + `when` are what was typed ("end" of a
+     * day is the start of the next). `bookMinor` — what the lines before add up to — is kept current by the recount.
+     */
+    balancePoints: {
+      type: [
+        new Schema({
+          date: { type: String, required: true },
+          when: { type: String, enum: ["start", "end"], default: "start" },
+          countsFrom: { type: Date, required: true },
+          balanceMinor: { type: Number, required: true },
+          bookMinor: { type: Number, default: 0 },
+          reason: { type: String, default: "" },
+          byId: { type: Types.ObjectId },
+          byName: { type: String, default: "" },
+          at: { type: Date, default: Date.now },
+        }),
+      ],
+      default: [],
+    },
     /** A PSP account's (2026-11-06): what it charges, where it settles to, from when (shared pspSettingsSchema). */
     psp: {
       type: new Schema(

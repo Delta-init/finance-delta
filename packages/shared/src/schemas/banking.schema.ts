@@ -67,6 +67,35 @@ export type CreateBankAccountInput = z.infer<typeof createBankAccountSchema>;
 export const updateBankAccountSchema = createBankAccountSchema.partial();
 export type UpdateBankAccountInput = z.infer<typeof updateBankAccountSchema>;
 
+/**
+ * Set balance (the user, 2026-12-08: "an option to set the balance — from that time the balance will be that, counted
+ * from there"). A point on an account: on that day it holds `balanceMinor`, whatever the lines before it add up to.
+ * Lines carry a day, not a time, so it is by day: "start" — before that day's lines — or "end" — after them.
+ */
+export const setBalanceSchema = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date is required"),
+  when: z.enum(["start", "end"]).default("start"),
+  balanceMinor: z.number().int(),
+  reason: z.string().trim().min(1, "Say why").max(300),
+});
+export type SetBalanceInput = z.infer<typeof setBalanceSchema>;
+export const balancePointSchema = z.object({
+  id: z.string(),
+  /** The day typed, and whether it is before or after that day's lines. */
+  date: z.string(),
+  when: z.enum(["start", "end"]),
+  /** The first day whose lines count on top of it: `date` for "start", the day after for "end". */
+  countsFrom: z.string(),
+  balanceMinor: z.number(),
+  /** What the lines before it add up to — the books' figure it replaces. */
+  bookMinor: z.number(),
+  reason: z.string(),
+  byName: z.string(),
+  at: z.string(),
+});
+export type BalancePoint = z.infer<typeof balancePointSchema>;
+export interface SetBalancePreview { countsFrom: string; bookMinor: number; currentBalanceMinor: number; nextBalanceMinor: number }
+
 export const bankAccountSchema = z.object({
   id: z.string(),
   accountName: z.string(),
@@ -85,6 +114,8 @@ export const bankAccountSchema = z.object({
   lastReconciledAt: z.string().optional(),
   lastReconciledStatementBalanceMinor: z.number().optional(),
   notes: z.string(),
+  /** Set balances, newest first (2026-12-08). Absent from an older API. */
+  balancePoints: z.array(balancePointSchema).optional(),
   /** A PSP account's settings, its settlement account named. */
   psp: pspSettingsSchema.extend({ settlementAccountName: z.string(), startDate: z.string() }).nullable().optional(),
   createdAt: z.string(),

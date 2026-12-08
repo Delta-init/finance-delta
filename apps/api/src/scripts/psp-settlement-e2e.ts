@@ -221,6 +221,25 @@ check("taken back: both expenses gone, the payments wait again, the balance back
 const onlyOther = await psp.createSettlement(org, tabby2.id, { lineIds: ids7, date: "2026-11-16", receivedMinor: 71_250, feeMinor: 0, otherMinor: 5_000, otherNote: "Terminal rent", reference: "", notes: "" }, USER);
 check("other charges alone, no charges: one expense, the other one", onlyOther.feeMinor === 0 && !onlyOther.expense && !!onlyOther.otherExpense, j(onlyOther));
 
+step("8. Arrived in another account, in another currency (2026-12-08)");
+await psp.deleteSettlement(org, tabby2.id, onlyOther.id);
+const inrBefore = await balance(inr.id), adcbBefore8 = await balance(adcb.id), tabby2Before8 = await balance(tabby2.id);
+check("into a rupee account with no rupee amount: refused, saying which currency", /say how much arrived in INR/.test(await refuse({ receivedMinor: 75_000, feeMinor: 1_250, bankAccountId: inr.id })));
+check("into itself: refused", /another account/i.test(await refuse({ receivedMinor: 75_000, feeMinor: 1_250, bankAccountId: tabby2.id })));
+check("a same-currency account with a different arrived amount: refused", /what arrived is what was sent/.test(await refuse({ receivedMinor: 75_000, feeMinor: 1_250, arrivedMinor: 80_000 })));
+check("nothing was taken by the refusals", (await psp.searchUnsettled(org, tabby2.id, {})).total === left.length && (await balance(inr.id)) === inrBefore);
+const fx = await psp.createSettlement(org, tabby2.id, { lineIds: ids7, date: "2026-11-16", receivedMinor: 75_000, feeMinor: 1_250, bankAccountId: inr.id, arrivedMinor: 1_875_000, reference: "", notes: "" } as never, USER);
+check("recorded: AED 750 sent, INR 18,750 arrived in Federal INR, at 25", fx.receivedMinor === 75_000 && fx.feeMinor === 1_250 && fx.currency === "AED" && fx.bankAccountName === "Federal INR"
+  && fx.arrived?.minor === 1_875_000 && fx.arrived?.currency === "INR" && fx.arrived?.rate === 25, j(fx));
+check("the rupee account is up by the rupees, the PSP down by all that was settled in dirhams, the usual bank untouched",
+  (await balance(inr.id)) - inrBefore === 1_875_000 && tabby2Before8 - (await balance(tabby2.id)) === 76_250 && (await balance(adcb.id)) === adcbBefore8,
+  j([(await balance(inr.id)) - inrBefore, tabby2Before8 - (await balance(tabby2.id))]));
+check("the list carries the currency, the amount and the rate", (await psp.listSettlements(org, tabby2.id)).find((x) => x.id === fx.id)?.arrived?.currency === "INR");
+await psp.deleteSettlement(org, tabby2.id, fx.id);
+check("taken back: the rupees gone again, the payments wait, the PSP balance back", (await balance(inr.id)) === inrBefore && (await balance(tabby2.id)) === tabby2Before8 && (await psp.searchUnsettled(org, tabby2.id, {})).total === left.length);
+const usual = await psp.createSettlement(org, tabby2.id, { lineIds: ids7, date: "2026-11-16", receivedMinor: 75_000, feeMinor: 1_250, reference: "", notes: "" }, USER);
+check("no account picked: the settings' one as before, nothing about another currency", usual.bankAccountName === "ADCB" && usual.arrived === null, j(usual));
+
 await mongoose.disconnect();
 console.log(`\n${failures ? "\x1b[31m" : "\x1b[32m"}${checks - failures}/${checks} checks passed\x1b[0m`);
 process.exit(failures ? 1 : 0);

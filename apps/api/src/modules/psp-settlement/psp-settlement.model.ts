@@ -20,6 +20,11 @@ const pspSettlementSchema = new Schema(
     grossMinor: { type: Number, required: true },
     receivedMinor: { type: Number, required: true },
     feeMinor: { type: Number, required: true },
+    /** Arrived in another currency (2026-12-08): the amount in the bank account's currency, that currency, and how
+     *  many of it one of `currency` came to. Absent when both accounts are in one currency. */
+    arrivedMinor: { type: Number, default: null },
+    arrivedCurrency: { type: String, default: "" },
+    arrivedRate: { type: Number, default: null },
     /** What the account's fixed rate guessed the fee would be — on settlements from before 2026-11-14, when the rate
      *  was taken off the settings. Not written or shown any more. */
     expectedFeeMinor: { type: Number, default: 0 },

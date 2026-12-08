@@ -251,7 +251,7 @@ export function PspPanel({ account, canWrite }: { account: BankAccount; canWrite
                   <th className="px-3 py-2 text-left font-medium">Settlement</th>
                   <th className="px-3 py-2 text-left font-medium">Date</th>
                   <th className="px-3 py-2 text-right font-medium">Settled</th>
-                  <th className="px-3 py-2 text-right font-medium">Arrived in {p.settlementAccountName}</th>
+                  <th className="px-3 py-2 text-right font-medium">Arrived</th>
                   <th className="px-3 py-2 text-right font-medium">Charges</th>
                   <th className="px-3 py-2 text-right font-medium">Other charges</th>
                   <th className="px-3 py-2" />
@@ -266,7 +266,20 @@ export function PspPanel({ account, canWrite }: { account: BankAccount; canWrite
                     </td>
                     <td className="px-3 py-2 text-foreground-muted">{x.date}</td>
                     <td className="px-3 py-2 text-right tabular-nums"><MoneyDisplay minor={x.grossMinor} currency={x.currency} /></td>
-                    <td className="px-3 py-2 text-right tabular-nums text-success"><MoneyDisplay minor={x.receivedMinor} currency={x.currency} /></td>
+                    <td className="px-3 py-2 text-right tabular-nums">
+                      {/* Arrived in another currency (2026-12-08): that amount first, what was sent and the rate under it. */}
+                      {x.arrived ? (
+                        <>
+                          <MoneyDisplay minor={x.arrived.minor} currency={x.arrived.currency} className="text-success" />
+                          <span className="block text-xs text-foreground-muted">
+                            {formatMoney(x.receivedMinor, x.currency)} sent · 1 {x.currency} = {x.arrived.rate.toFixed(4)} {x.arrived.currency}
+                          </span>
+                        </>
+                      ) : (
+                        <MoneyDisplay minor={x.receivedMinor} currency={x.currency} className="text-success" />
+                      )}
+                      <span className="block text-xs text-foreground-muted">{x.bankAccountName}</span>
+                    </td>
                     <td className="px-3 py-2 text-right tabular-nums">
                       <MoneyDisplay minor={x.feeMinor} currency={x.currency} />
                       {x.expense && <Link href={`/expenses/${x.expense.id}`} className="block text-xs text-primary hover:underline">{x.expense.number}</Link>}
@@ -334,6 +347,17 @@ function SettlementDialog({ account, onClose }: { account: BankAccount; onClose:
   // terminal's rent. They come off what was settled beside the charges, and are booked as an expense of their own.
   const [otherText, setOtherText] = useState("");
   const [otherNote, setOtherNote] = useState("");
+  // Where it arrived (2026-12-08): the settings' account unless another is picked — one in another currency too, and
+  // then how much arrived in that currency is typed beside what was sent.
+  const { data: accs } = useBankAccounts({ page: 1, pageSize: 100, isActive: "true" });
+  const intoOptions = (accs?.data ?? []).filter((a) => a.id !== account.id && a.accountType !== "psp");
+  const [intoId, setIntoId] = useState(p.settlementAccountId);
+  const into = intoOptions.find((a) => a.id === intoId);
+  const intoName = into?.accountName ?? p.settlementAccountName;
+  const intoCur = into?.currency ?? cur;
+  const foreign = intoCur !== cur;
+  const [arrivedText, setArrivedText] = useState("");
+  const arrivedMinor = foreign && arrivedText.trim() !== "" && Number.isFinite(Number(arrivedText)) && Number(arrivedText) > 0 ? Math.round(Number(arrivedText) * 100) : null;
 
   const matches = found?.rows ?? [];
   const shown = matches.slice(0, limit);
@@ -354,13 +378,14 @@ function SettlementDialog({ account, onClose }: { account: BankAccount; onClose:
   const vatInFee = fee !== null && fee > 0 ? pspChargesVatMinor(fee, p.feeVatPct) : 0;
   const allMatching = matches.length > 0 && matches.every((l) => picked.has(l.id));
   const toggle = (l: PspUnsettledLine) => setPicked((prev) => { const n = new Map(prev); if (n.has(l.id)) n.delete(l.id); else n.set(l.id, l); return n; });
-  const ready = chosen.length > 0 && fee !== null && receivedMinor !== null && fee >= 0 && receivedMinor > 0 && !!date && !otherBad && (other === 0 || !!otherNote.trim());
+  const ready = chosen.length > 0 && fee !== null && receivedMinor !== null && fee >= 0 && receivedMinor > 0 && !!date && !otherBad && (other === 0 || !!otherNote.trim()) && (!foreign || arrivedMinor !== null);
 
   async function save() {
     if (fee === null || receivedMinor === null) return;
     try {
-      const s = await create.mutateAsync({ lineIds: chosen.map((l) => l.id), date, receivedMinor, feeMinor: fee, otherMinor: other, otherNote: other > 0 ? otherNote.trim() : "", reference: reference.trim(), notes: "" });
-      toast.success(`${s.number} recorded — ${formatMoney(s.receivedMinor, cur)} to ${s.bankAccountName}${s.feeMinor ? `, charges ${formatMoney(s.feeMinor, cur)}` : ", no charges"}${s.otherMinor ? `, other charges ${formatMoney(s.otherMinor, cur)}` : ""}`);
+      const s = await create.mutateAsync({ lineIds: chosen.map((l) => l.id), date, receivedMinor, feeMinor: fee, otherMinor: other, otherNote: other > 0 ? otherNote.trim() : "", reference: reference.trim(), notes: "",
+        ...(intoId !== p.settlementAccountId ? { bankAccountId: intoId } : {}), ...(foreign && arrivedMinor !== null ? { arrivedMinor } : {}) });
+      toast.success(`${s.number} recorded — ${s.arrived ? formatMoney(s.arrived.minor, s.arrived.currency) : formatMoney(s.receivedMinor, cur)} to ${s.bankAccountName}${s.feeMinor ? `, charges ${formatMoney(s.feeMinor, cur)}` : ", no charges"}${s.otherMinor ? `, other charges ${formatMoney(s.otherMinor, cur)}` : ""}`);
       onClose();
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : "Could not record the settlement");
@@ -469,7 +494,7 @@ function SettlementDialog({ account, onClose }: { account: BankAccount; onClose:
               />
             </div>
             <div className="space-y-1">
-              <Label htmlFor="psp-received">Arrived in {p.settlementAccountName} ({cur})</Label>
+              <Label htmlFor="psp-received">{foreign ? `Sent on by the provider (${cur})` : `Arrived in ${intoName} (${cur})`}</Label>
               <Input
                 id="psp-received" type="number" min={0} step="0.01" inputMode="decimal" placeholder="What reached the bank"
                 value={boxText("received", receivedMinor)}
@@ -480,6 +505,37 @@ function SettlementDialog({ account, onClose }: { account: BankAccount; onClose:
               <Label>Reference (UTR)</Label>
               <Input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={100} placeholder="Settlement or transfer id" />
             </div>
+          </div>
+          {/* Where it arrived, and — in another currency — how much arrived in it (2026-12-08). */}
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="space-y-1 lg:col-span-2">
+              <Label>Arrived in account</Label>
+              <Select value={intoId} onValueChange={(v) => { setIntoId(v); setArrivedText(""); }}>
+                <SelectTrigger><SelectValue placeholder={p.settlementAccountName} /></SelectTrigger>
+                <SelectContent>
+                  {intoOptions.map((a) => (
+                    <SelectItem key={a.id} value={a.id}>{a.accountName} ({a.currency}){a.id === p.settlementAccountId ? " — usual" : ""}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {foreign && (
+              <>
+                <div className="space-y-1">
+                  <Label htmlFor="psp-arrived">Arrived in {intoCur} *</Label>
+                  <Input
+                    id="psp-arrived" type="number" min={0} step="0.01" inputMode="decimal" placeholder={`What reached ${intoName}`}
+                    value={arrivedText} onChange={(e) => setArrivedText(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label>Rate</Label>
+                  <p className="flex h-9 items-center text-sm tabular-nums text-foreground-muted">
+                    {arrivedMinor !== null && receivedMinor !== null && receivedMinor > 0 ? `1 ${cur} = ${(arrivedMinor / receivedMinor).toFixed(4)} ${intoCur}` : "—"}
+                  </p>
+                </div>
+              </>
+            )}
           </div>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="space-y-1">
@@ -523,9 +579,19 @@ function SettlementDialog({ account, onClose }: { account: BankAccount; onClose:
                   </div>
                 )}
                 <div className="flex justify-between border-t border-border pt-1 mt-1">
-                  <span className="text-foreground-muted">Arrives in {p.settlementAccountName}</span>
+                  <span className="text-foreground-muted">{foreign ? "Sent on by the provider" : `Arrives in ${intoName}`}</span>
                   <MoneyDisplay minor={Math.max(0, receivedMinor)} currency={cur} className="font-semibold text-success" />
                 </div>
+                {foreign && (
+                  <div className="flex justify-between">
+                    <span className="text-foreground-muted">
+                      Arrives in {intoName}{arrivedMinor !== null && receivedMinor > 0 ? ` · 1 ${cur} = ${(arrivedMinor / receivedMinor).toFixed(4)} ${intoCur}` : ""}
+                    </span>
+                    {arrivedMinor !== null
+                      ? <MoneyDisplay minor={arrivedMinor} currency={intoCur} className="font-semibold text-success" />
+                      : <span className="text-xs text-danger">Type what arrived in {intoCur}</span>}
+                  </div>
+                )}
                 {problem && <p className="mt-1 flex items-center gap-1 text-xs text-danger"><AlertTriangle className="h-3.5 w-3.5" /> {problem}</p>}
               </>
             )}

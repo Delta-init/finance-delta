@@ -566,6 +566,43 @@ step("An invoice made here with no payment left on it takes the corrected paymen
   check("an invoice with a payment on it keeps its price: more than is left is refused, and it stays pending", /more than the balance due of AED 3,000\.00/.test(c) && partAfter?.totalMinor === 500_000 && (await row(p2.id))?.status === "pending", `${c} ${j(partAfter?.totalMinor)}`);
 }
 
+/* ── Two currencies recorded as one payment, split afterwards (2026-12-08) ─ */
+step("A two-currency course payment recorded as one payment is split by split-course-payment.ts");
+{
+  // As it reached finance before each part carried its AED value: rupees three times and dirhams once.
+  const mixed = await arrive({
+    type: "BONUS", amountMinor: 297_882, currency: "USD", amountOriginal: 10_932.25, amountCurrency: "AED", student: student("STU-SPLIT"), paymentMethod: "INR TRANSFER",
+    coursePayment: { product: "MSNR", kind: "full", withBonus: true, bonusUsd: 3000, price: 3000, priceCurrency: "USD", paidBeforeAed: 0, balanceAed: 0, paidTodayAed: 10_932.25, paidOn: "2026-11-30" },
+    payments: [
+      { method: "INR TRANSFER", currency: "INR", amountMinor: 10_000_000, receiptUrl: "https://files.e2e.test/a.png" },
+      { method: "INR TRANSFER", currency: "INR", amountMinor: 5_000_000, receiptUrl: "https://files.e2e.test/b.png" },
+      { method: "INR TRANSFER", currency: "INR", amountMinor: 9_000_000, receiptUrl: "https://files.e2e.test/c.png" },
+      { method: "Pay by link", currency: "AED", amountMinor: 147_700, receiptUrl: "https://files.e2e.test/d.png" },
+    ],
+  });
+  await approve(mixed.id, 297_882, "TX-SPLIT-1");
+  const one = await invoiceOf(mixed.id);
+  check("without the parts' AED values it is recorded as one rupee payment", one?.payments?.length === 1 && one.payments[0].method === "inr_bank_account" && one.payments[0].amountMinor === 1_093_225, j(one?.payments?.map((p: any) => [p.method, p.amountMinor])));
+  const run = (...extra: string[]) => Bun.spawnSync(["bun", "--no-env-file", "src/scripts/split-course-payment.ts", "--invoice", String(one.invoiceNumber), ...extra], { env: process.env as Record<string, string> });
+  const shown = run();
+  const same = await Invoice.findById(one._id).lean<any>();
+  check("shown only: the four parts printed, nothing changed", shown.exitCode === 0 && /4\.\s+AED 1,477\.00/.test(shown.stdout.toString()) && same?.payments?.length === 1, shown.stdout.toString().slice(-300) + shown.stderr.toString().slice(-300));
+  const done = run("--write");
+  const four = await Invoice.findById(one._id).lean<any>();
+  const ps: any[] = four?.payments ?? [];
+  check("--write: four payments in its place, adding up to the same, the invoice still paid", done.exitCode === 0 && ps.length === 4
+    && ps.reduce((t, p) => t + p.amountMinor, 0) === 1_093_225 && four?.balanceMinor === 0 && four?.status === "paid", done.stdout.toString().slice(-400) + done.stderr.toString().slice(-400));
+  check("…three in rupees as paid, into the rupee account; the dirhams by their own method, not as rupees", ps.filter((p) => p.method === "inr_bank_account" && p.original?.currency === "INR").length === 3
+    && ps.filter((p) => p.method !== "inr_bank_account" && !p.original && p.amountMinor === 147_700).length === 1
+    && ps.filter((p) => p.original).reduce((t, p) => t + p.original.amountMinor, 0) === 24_000_000, j(ps.map((p) => [p.method, p.amountMinor, p.original?.amountMinor])));
+  check("…each with its own receipt number and its own proof", new Set(ps.map((p) => p.receiptNumber)).size === 4 && ps.every((p) => p.receiptNumber) && new Set(ps.map((p) => p.proofUrl)).size === 4, j(ps.map((p) => [p.receiptNumber, p.proofUrl])));
+  const kept = await row(mixed.id);
+  check("…the request points at the first part and carries the parts' AED values", ps.some((p) => String(p._id) === String(kept?.courseInvoice?.paymentId))
+    && (kept?.payments ?? []).reduce((t: number, p: any) => t + (p.aedMinor ?? 0), 0) === 1_093_225, j(kept?.courseInvoice));
+  const twice = run("--write");
+  check("…run again: nothing to do, still four", twice.exitCode === 0 && /nothing to do/.test(twice.stdout.toString()) && ((await Invoice.findById(one._id).lean<any>())?.payments?.length === 4));
+}
+
 await mongoose.disconnect();
 await tc.close();
 console.log(`\n${failures ? "\x1b[31m" : "\x1b[32m"}${checks - failures}/${checks} checks passed\x1b[0m`);

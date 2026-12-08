@@ -55,7 +55,9 @@ export const createBankAccountSchema = z.object({
   swift: z.string().max(20).optional().default(""),
   iban: z.string().max(40).optional().default(""),
   accountType: bankAccountTypeSchema,
-  currency: z.string().min(3).max(3),
+  // Three letters — or USDT (the user, 2026-12-08: "add USDT currency also"): a wallet a settlement can arrive in.
+  // Only a bank account takes it; invoices, bills and expenses keep to three letters.
+  currency: z.string().min(3).max(4).refine((v) => v.length === 3 || v.toUpperCase() === "USDT", "A currency is three letters, like AED — or USDT"),
   openingBalanceMinor: z.number().default(0),
   openingDate: z.string().min(1, "Opening date is required"),
   notes: z.string().optional().default(""),

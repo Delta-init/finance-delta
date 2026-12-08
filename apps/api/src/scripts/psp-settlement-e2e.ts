@@ -240,6 +240,18 @@ check("taken back: the rupees gone again, the payments wait, the PSP balance bac
 const usual = await psp.createSettlement(org, tabby2.id, { lineIds: ids7, date: "2026-11-16", receivedMinor: 75_000, feeMinor: 1_250, reference: "", notes: "" }, USER);
 check("no account picked: the settings' one as before, nothing about another currency", usual.bankAccountName === "ADCB" && usual.arrived === null, j(usual));
 
+step("9. A USDT account (2026-12-08)");
+const { createBankAccountSchema } = await import("@delta/shared");
+const shape = { accountName: "USDT wallet", accountType: "current", openingDate: "2026-11-01" };
+check("a bank account takes USDT; any other four letters, or two, are refused", createBankAccountSchema.safeParse({ ...shape, currency: "USDT" }).success
+  && !createBankAccountSchema.safeParse({ ...shape, currency: "ABCD" }).success && !createBankAccountSchema.safeParse({ ...shape, currency: "AE" }).success && createBankAccountSchema.safeParse({ ...shape, currency: "AED" }).success);
+const usdt = await acct({ accountName: "USDT wallet", currency: "USDT" });
+await psp.deleteSettlement(org, tabby2.id, usual.id);
+const toUsdt = await psp.createSettlement(org, tabby2.id, { lineIds: ids7, date: "2026-11-16", receivedMinor: 75_000, feeMinor: 1_250, bankAccountId: usdt.id, arrivedMinor: 20_422, reference: "", notes: "" } as never, USER);
+check("a settlement into it: AED 750 sent, USDT 204.22 arrived, the rate kept", toUsdt.arrived?.currency === "USDT" && toUsdt.arrived?.minor === 20_422 && Math.abs((toUsdt.arrived?.rate ?? 0) - 20_422 / 75_000) < 1e-9 && (await balance(usdt.id)) === 20_422, j(toUsdt.arrived));
+const { formatMoney } = await import("@delta/shared");
+check("shown as USDT 204.22", formatMoney(20_422, "USDT") === "USDT 204.22", formatMoney(20_422, "USDT"));
+
 await mongoose.disconnect();
 console.log(`\n${failures ? "\x1b[31m" : "\x1b[32m"}${checks - failures}/${checks} checks passed\x1b[0m`);
 process.exit(failures ? 1 : 0);

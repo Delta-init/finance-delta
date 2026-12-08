@@ -23,7 +23,8 @@ import { todayDubai } from "@/lib/dates";
 const ACCOUNT_TYPES = Object.keys(BANK_ACCOUNT_TYPE_LABELS) as BankAccountType[];
 const PRESET_TYPES: string[] = ACCOUNT_TYPES;
 
-const CURRENCIES = ["AED", "USD", "EUR", "GBP", "INR", "SAR", "QAR", "KWD", "BHD", "OMR"];
+// USDT (2026-12-08): a crypto wallet as an account — a settlement or transfer can arrive in it.
+const CURRENCIES = ["AED", "USD", "EUR", "GBP", "INR", "SAR", "QAR", "KWD", "BHD", "OMR", "USDT"];
 
 const formSchema = z.object({
   accountName: z.string().min(1, "Account name is required"),
@@ -34,7 +35,7 @@ const formSchema = z.object({
   swift: z.string().optional(),
   iban: z.string().optional(),
   accountType: z.enum(["current", "savings", "petty_cash", "internal", "psp"]),
-  currency: z.string().min(3).max(3),
+  currency: z.string().min(3).max(4),
   openingBalanceDisplay: z.string().default("0"),
   openingDate: z.string().min(1, "Opening date is required"),
   notes: z.string().optional(),

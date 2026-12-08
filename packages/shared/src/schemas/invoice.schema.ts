@@ -30,6 +30,9 @@ export const PAYMENT_METHODS = [
   // English Academy's own collections (the user, 2026-11-23: a new payment method "ENGLISH ACADEMY", in finance only,
   // a plain AED payment) — its own method so it lands in its own account; VAT as on any AED payment.
   "english_academy",
+  // Crypto (the user, 2026-12-08: "a new payment method here in finance — CRYPTO"), in finance only — its own method
+  // so it lands in its own account; taken as a plain AED payment, VAT as on any other.
+  "crypto",
   "billexpro",
   // A rupee account an AED business also collects into. Its own method rather
   // than a note on a bank transfer, because "which account did it land in" is
@@ -77,6 +80,7 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   tamara: "Tamara",
   tamara_ksa: "Tamara KSA",
   english_academy: "English Academy",
+  crypto: "Crypto",
   billexpro: "Smart Invoice / BillExPro",
   inr_bank_account: "INR Bank Account",
   razorpay: "Razorpay",

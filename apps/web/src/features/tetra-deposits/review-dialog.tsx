@@ -28,7 +28,7 @@ import { useDecideTetraDeposit } from "./api";
 const PAYMENT_METHODS = [
   "AED TRANSFER", "UPI", "CARD PAYMENT", "USDT", "INR TRANSFER", "Cash deposit", "Pay by link",
   // POS and Razorpay added, Other no longer offered (the user, 2026-11-13) — a deposit sent as "Other" keeps it below.
-  "Cash", "Bank Transfer", "Cheque", "Card", "POS", "Easebuzz EMI", "Tabby", "Tabby DGO", "Tamara", "Tamara KSA", "BillExPro", "Razorpay",
+  "Cash", "Bank Transfer", "Cheque", "Card", "POS", "Easebuzz EMI", "Tabby", "Tabby DGO", "Tamara", "Tamara KSA", "Miles Wallet", "BillExPro", "Razorpay",
 ];
 
 const levelLabel = (level: string) => (level === "LEVEL_1" ? "Level 1" : level === "LEVEL_2" ? "Level 2" : level);
@@ -77,6 +77,8 @@ function financeMethodFor(raw: string): string {
   if (/tamara/.test(v)) return "tamara";
   // USDT, as CS Portal calls it — crypto (2026-12-08) — before "transfer" can take it for a bank's.
   if (/usdt|crypto|tether|bitcoin/.test(v)) return "crypto";
+  // "Miles Wallet" (2026-12-08), however it is spelt.
+  if (/miles/.test(v)) return "miles_wallet";
   if (/billex|smart invoice/.test(v)) return "billexpro";
   if (/cheque|check/.test(v)) return "cheque";
   if (/\binr\b|upi|rupee/.test(v)) return "inr_bank_account";

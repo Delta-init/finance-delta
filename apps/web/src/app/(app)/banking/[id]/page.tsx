@@ -23,6 +23,7 @@ import {
   AlertTriangle,
   RotateCcw,
   ArrowLeftRight,
+  Scale,
 } from "lucide-react";
 import {
   type BankTransaction,
@@ -58,6 +59,7 @@ import {
   useUpdateBankTransaction,
   useDeleteBankTransaction,
   useBulkDeleteBankTransactions,
+  useRemoveSetBalance,
 } from "@/features/banking/api";
 import type { BulkDeleteTransactionsResult } from "@delta/shared";
 import { EditTransactionDialog } from "@/features/banking/edit-transaction-dialog";
@@ -68,6 +70,7 @@ import { CashBook } from "@/features/banking/CashBook";
 import { CashCounts } from "@/features/banking/CashCounts";
 import { ReconciliationsTab } from "@/features/banking/ReconciliationsTab";
 import { OpeningBalanceDialog } from "@/features/banking/OpeningBalanceDialog";
+import { SetBalanceDialog } from "@/features/banking/SetBalanceDialog";
 import { useCan } from "@/lib/use-can";
 import { DateField } from "@/components/ui/date-field";
 import { MatchExpenseDialog } from "@/features/banking/MatchExpenseDialog";
@@ -115,6 +118,12 @@ export default function BankAccountPage({ params }: { params: Promise<{ id: stri
   const { can } = useCan();
   const canWrite = can("banking:write");
   const [openingOpen, setOpeningOpen] = useState(false);
+  // Set balance (2026-12-08): the count starts again from a figure somebody set. Newest first from the server.
+  const canSetBalance = can("banking:set_balance");
+  const [setBalanceOpen, setSetBalanceOpen] = useState(false);
+  const removeSetBalance = useRemoveSetBalance(id);
+  const balancePoints = account?.balancePoints ?? [];
+  const countedFrom = balancePoints[0]?.countsFrom ?? "";
   const t = useTableQuery({ initialSort: { key: "date", dir: "desc" } });
   // The lines' filters in the address bar (2026-10-22), folded away until Filters is pressed.
   const [status, setStatus] = useUrlParam("status", "all");
@@ -241,11 +250,19 @@ export default function BankAccountPage({ params }: { params: Promise<{ id: stri
       align: "right",
       sortable: true,
       cell: (tx) => (
-        <MoneyDisplay
-          minor={tx.runningBalanceMinor}
-          currency={tx.currency}
-          className={tx.runningBalanceMinor < 0 ? "text-danger" : "text-foreground"}
-        />
+        // Before the latest set balance: the line keeps the balance it had, and says it no longer counts.
+        countedFrom && tx.date.slice(0, 10) < countedFrom ? (
+          <span className="inline-flex flex-col items-end">
+            <MoneyDisplay minor={tx.runningBalanceMinor} currency={tx.currency} className="text-foreground-subtle" />
+            <span className="text-[10px] uppercase tracking-wide text-foreground-subtle">not counted</span>
+          </span>
+        ) : (
+          <MoneyDisplay
+            minor={tx.runningBalanceMinor}
+            currency={tx.currency}
+            className={tx.runningBalanceMinor < 0 ? "text-danger" : "text-foreground"}
+          />
+        )
       ),
     },
     {
@@ -306,6 +323,11 @@ export default function BankAccountPage({ params }: { params: Promise<{ id: stri
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {canSetBalance && (
+            <Button variant="outline" onClick={() => setSetBalanceOpen(true)}>
+              <Scale className="h-4 w-4" /> Set balance
+            </Button>
+          )}
           <Button variant="outline" onClick={() => router.push(`/banking/${id}/import`)}>
             <Upload className="h-4 w-4" /> Import
           </Button>
@@ -324,7 +346,9 @@ export default function BankAccountPage({ params }: { params: Promise<{ id: stri
             currency={account.currency}
             className={`mt-1 text-2xl font-bold ${account.currentBalanceMinor < 0 ? "text-danger" : "text-foreground"}`}
           />
-          <p className="text-xs text-foreground-subtle mt-1">{account.currency}</p>
+          <p className="text-xs text-foreground-subtle mt-1">
+            {countedFrom ? `${account.currency} · counted from the balance set for ${countedFrom}` : account.currency}
+          </p>
         </div>
         <div className="rounded-lg border border-border bg-surface p-4">
           <div className="flex items-start justify-between gap-2">
@@ -415,6 +439,58 @@ export default function BankAccountPage({ params }: { params: Promise<{ id: stri
           first, money in and out in their own columns, balance carried down.
           The generic list stays below it for searching and reconciling. */}
       {account.accountType === "petty_cash" && <CashBook account={account} />}
+
+      {/* Set balances (2026-12-08): each one, what the books said then, who set it and why. */}
+      {balancePoints.length > 0 && (
+        <div className="rounded-lg border border-border bg-surface">
+          <div className="border-b border-border px-4 py-2.5">
+            <p className="text-sm font-semibold">Balance set</p>
+            <p className="text-xs text-foreground-muted">The balance is counted from the latest one. Lines before it stay in the list, not counted.</p>
+          </div>
+          <ul className="divide-y divide-border">
+            {balancePoints.map((p, i) => (
+              <li key={p.id} className="flex flex-wrap items-center gap-x-6 gap-y-1 px-4 py-2.5 text-sm">
+                <div className="min-w-[9rem]">
+                  <p className="font-medium">{p.date} <span className="text-xs font-normal text-foreground-muted">· {p.when === "end" ? "end of day" : "start of day"}</span></p>
+                  {i === 0 && <p className="text-[11px] uppercase tracking-wide text-primary">in use</p>}
+                </div>
+                <div>
+                  <p className="text-xs text-foreground-muted">Set to</p>
+                  <MoneyDisplay minor={p.balanceMinor} currency={account.currency} className="font-semibold" />
+                </div>
+                <div>
+                  <p className="text-xs text-foreground-muted">Books said</p>
+                  <MoneyDisplay minor={p.bookMinor} currency={account.currency} />
+                </div>
+                <div>
+                  <p className="text-xs text-foreground-muted">Difference</p>
+                  <MoneyDisplay minor={p.balanceMinor - p.bookMinor} currency={account.currency} className={p.balanceMinor - p.bookMinor === 0 ? "" : "text-warning"} />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate" title={p.reason}>{p.reason}</p>
+                  <p className="text-xs text-foreground-muted">{p.byName || "—"} · {p.at.slice(0, 10)}</p>
+                </div>
+                {canSetBalance && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={removeSetBalance.isPending}
+                    onClick={async () => {
+                      if (!window.confirm(`Take off the balance set for ${p.date}? The balance goes back to how it was counted without it.`)) return;
+                      try { await removeSetBalance.mutateAsync(p.id); toast.success("Set balance taken off"); }
+                      catch (e) { toast.error(e instanceof ApiError ? e.message : "Could not take it off"); }
+                    }}
+                  >
+                    Remove
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <SetBalanceDialog account={account} open={setBalanceOpen} onClose={() => setSetBalanceOpen(false)} />
 
       <OpeningBalanceDialog
         account={account}

@@ -31,6 +31,21 @@ export const updateAccount = asyncHandler(async (req, res) => {
   ok(res, await svc.updateBankAccount(org(req), req.params.id!, req.body));
 });
 
+/** Set balance (2026-12-08): what it would do, do it, take it off. */
+export const previewSetBalance = asyncHandler(async (req, res) => {
+  const q = req.query as Record<string, string | undefined>;
+  ok(res, await svc.previewSetBalance(org(req), req.params.id!, {
+    date: String(q.date ?? ""), when: q.when === "end" ? "end" : "start",
+    ...(q.balanceMinor !== undefined && Number.isFinite(Number(q.balanceMinor)) ? { balanceMinor: Math.round(Number(q.balanceMinor)) } : {}),
+  }));
+});
+export const setBalance = asyncHandler(async (req, res) => {
+  ok(res, await svc.setBalance(org(req), req.params.id!, req.body, { userId: uid(req) }));
+});
+export const removeSetBalance = asyncHandler(async (req, res) => {
+  ok(res, await svc.removeSetBalance(org(req), req.params.id!, req.params.pointId!));
+});
+
 export const deactivateAccount = asyncHandler(async (req, res) => {
   ok(res, await svc.deactivateBankAccount(org(req), req.params.id!));
 });

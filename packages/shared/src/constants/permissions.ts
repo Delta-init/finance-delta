@@ -98,6 +98,8 @@ export const PERMISSIONS = [
   "banking:read",
   "banking:write",
   "banking:reconcile",
+  /** Set balance (2026-12-08): say what an account really holds on a day — the count starts again from there. */
+  "banking:set_balance",
 
   // Inventory
   "inventory:read",

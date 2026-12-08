@@ -87,7 +87,7 @@ let r = await updateOrganization(ORG, { paymentAccounts: { inr_bank_account: yar
 check("Delta HQ's: INR → Yaroon Bank, Tabby/Tamara/Smart invoice/Card → Bank Account, Cash → Petty Cash",
   r.paymentAccounts.inr_bank_account === yaroon.id && r.paymentAccounts.billexpro === bank.id && r.paymentAccounts.cash === petty.id, j(r.paymentAccounts));
 check("another organization's account is refused", /one of this organization's/.test(await refusal(updateOrganization(ORG, { paymentAccounts: { cheque: theirs.id } }))));
-check("an unknown method is refused", /Unknown payment method/.test(await refusal(updateOrganization(ORG, { paymentAccounts: { crypto: bank.id } }))));
+check("an unknown method is refused", /Unknown payment method/.test(await refusal(updateOrganization(ORG, { paymentAccounts: { barter: bank.id } }))));
 r = await updateOrganization(ORG, { paymentAccounts: { cheque: bank.id } });
 r = await updateOrganization(ORG, { paymentAccounts: { cheque: "" } });
 check("\"\" clears one, the others kept", !r.paymentAccounts.cheque && r.paymentAccounts.tabby === bank.id, j(r.paymentAccounts));

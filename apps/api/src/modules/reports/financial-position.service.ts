@@ -179,9 +179,21 @@ export function balancesAt(data: BankData, d: string | null): Map<string, number
   const out = new Map<string, number>();
   const cut = d ? endOf(d).getTime() : Infinity;
   for (const a of data.accounts) out.set(String(a._id), new Date(a.openingDate).getTime() <= cut ? Number(a.openingBalanceMinor) || 0 : 0);
-  for (const l of data.lines) if (new Date(l.date).getTime() <= cut) out.set(String(l.accountId), (out.get(String(l.accountId)) ?? 0) + (Number(l.amountMinor) || 0));
+  // A set balance (2026-12-08) by that day: the count starts from it, and only the lines from its day on are added.
+  const from = new Map<string, number>();
+  for (const a of data.accounts) {
+    const set = setPointsOf(a).filter((p) => p.atMs <= cut).sort((x, y) => y.atMs - x.atMs)[0];
+    if (set) { out.set(String(a._id), set.balanceMinor); from.set(String(a._id), set.atMs); }
+  }
+  for (const l of data.lines) {
+    const t = new Date(l.date).getTime();
+    if (t <= cut && t >= (from.get(String(l.accountId)) ?? -Infinity)) out.set(String(l.accountId), (out.get(String(l.accountId)) ?? 0) + (Number(l.amountMinor) || 0));
+  }
   return out;
 }
+const setPointsOf = (a: unknown) =>
+  (((a as { balancePoints?: { countsFrom: Date; balanceMinor: number; bookMinor?: number }[] }).balancePoints) ?? [])
+    .map((p) => ({ atMs: new Date(p.countsFrom).getTime(), balanceMinor: Number(p.balanceMinor) || 0, bookMinor: Number(p.bookMinor) || 0 }));
 
 function cashflowOf(data: BankData, base: string, from: string, to: string) {
   const lo = startOf(from).getTime(), hi = endOf(to).getTime();
@@ -203,7 +215,10 @@ function cashflowOf(data: BankData, base: string, from: string, to: string) {
     const inflows = mine.filter((r) => r.amountMinor > 0).reduce((n, r) => n + r.amountMinor, 0);
     const outflows = -mine.filter((r) => r.amountMinor < 0).reduce((n, r) => n + r.amountMinor, 0);
     const transfers = sum("transfers");
-    const expected = opening + openedMinor + inflows - outflows + transfers;
+    // Balances set inside the period (2026-12-08): what each moved the books by — no entry carries it, so it is said.
+    const setMinor = data.accounts.filter((a) => String(a.currency).toUpperCase() === currency)
+      .reduce((n, a) => n + setPointsOf(a).filter((p) => p.atMs >= lo && p.atMs <= hi).reduce((m, p) => m + p.balanceMinor - p.bookMinor, 0), 0);
+    const expected = opening + openedMinor + inflows - outflows + transfers + setMinor;
     return [
       { key: "opening", label: "Opening cash and bank balance", amountMinor: opening, strong: true },
       ...(openedMinor ? [{ key: "opened", label: "Opening balances of accounts opened in the period", amountMinor: openedMinor }] : []),
@@ -216,6 +231,7 @@ function cashflowOf(data: BankData, base: string, from: string, to: string) {
       { key: "outflows", label: "Total cash outflows (transfers out)", amountMinor: outflows },
       { key: "net", label: "Net cash movement", amountMinor: inflows - outflows, strong: true },
       { key: "transfers", label: "Transfers between own accounts, net", amountMinor: transfers },
+      ...(setMinor ? [{ key: "set", label: "Balances set in the period (set figure less the books)", amountMinor: setMinor }] : []),
       { key: "closing", label: "Closing cash and bank balance", amountMinor: closing, strong: true },
       { key: "check", label: "Check: opening + movement + transfers − closing (0 = reconciles)", amountMinor: expected - closing },
     ];

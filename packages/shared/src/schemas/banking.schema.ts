@@ -474,6 +474,8 @@ export const bankTransactionSchema = z.object({
     subcategoryName: z.string().optional(),
     fromExpense: z.boolean(),
   }).optional(),
+  /** How it was paid (2026-12-09): the method of the invoice payment or expense that made the line; none for a line nothing recorded made. */
+  paymentMethod: z.string().optional(),
 });
 export type BankTransaction = z.infer<typeof bankTransactionSchema>;
 

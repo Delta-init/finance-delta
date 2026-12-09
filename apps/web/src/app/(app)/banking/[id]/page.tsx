@@ -96,6 +96,7 @@ const EXPORT_COLUMNS = (currency: string): ExportColumn<ExportRow>[] => [
   { header: "Date", value: (r) => (r.tx ? toDmy(r.tx.date) : "") },
   { header: "Description", value: (r) => (r.tx ? r.tx.description : `Total — ${r.total.count} line${r.total.count === 1 ? "" : "s"}`) },
   { header: "Reference", value: (r) => r.tx?.reference ?? "" },
+  { header: "Paid by", value: (r) => (r.tx?.paymentMethod ? paymentMethodLabel(r.tx.paymentMethod) : "") },
   { header: "Status", value: (r) => (r.tx ? STATUS_LABELS[r.tx.status] : "") },
   { header: "Source", value: (r) => (r.tx ? (r.tx.source === "import" ? "Imported" : "Manual") : "") },
   { header: `In (${currency})`, value: (r) => (r.tx ? (r.tx.amountMinor > 0 ? r.tx.amountMinor / 100 : "") : r.total.inMinor / 100) },
@@ -234,6 +235,11 @@ export default function BankAccountPage({ params }: { params: Promise<{ id: stri
           {tx.lateEntry && <div className="mt-0.5"><LateBadge late={tx.lateEntry} /></div>}
         </div>
       ),
+    },
+    {
+      key: "paymentMethod",
+      header: "Paid by",
+      cell: (tx) => (tx.paymentMethod ? <span className="whitespace-nowrap">{paymentMethodLabel(tx.paymentMethod)}</span> : <span className="text-foreground-muted">—</span>),
     },
     {
       key: "status",

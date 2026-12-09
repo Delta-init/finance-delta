@@ -192,6 +192,31 @@ function ownCategory(doc: BankTransactionDoc): { category?: BankTransactionDTO["
  * The category of the expense behind each line an expense paid from the account made (2026-10-22) — so the cash
  * book shows what every payment out was for, whether typed there or entered as an expense.
  */
+/**
+ * How each line was paid (the user, 2026-12-09: "show payment method also here"): the method of the invoice payment
+ * that made it (its charges line too) or of the expense — what the Paid by filter goes by.
+ */
+async function withPaymentMethods(orgId: string, rows: BankTransactionDTO[]): Promise<BankTransactionDTO[]> {
+  const ids = rows.map((r) => r.id).filter((id) => Types.ObjectId.isValid(id)).map((id) => new Types.ObjectId(id));
+  if (!ids.length) return rows;
+  const org = new Types.ObjectId(orgId);
+  const { Invoice } = await import("../invoice/invoice.model");
+  const { Expense } = await import("../expense/expense.model");
+  const [paidIn, paidOut] = await Promise.all([
+    Invoice.aggregate<{ method: string; a: Types.ObjectId | null; b: Types.ObjectId | null }>([
+      { $match: { organizationId: org, $or: [{ "payments.bankTransactionId": { $in: ids } }, { "payments.bankChargesTransactionId": { $in: ids } }] } },
+      { $unwind: "$payments" },
+      { $match: { $or: [{ "payments.bankTransactionId": { $in: ids } }, { "payments.bankChargesTransactionId": { $in: ids } }] } },
+      { $project: { _id: 0, method: "$payments.method", a: "$payments.bankTransactionId", b: "$payments.bankChargesTransactionId" } },
+    ]),
+    Expense.find({ organizationId: org, bankTransactionId: { $in: ids } }).select("paymentMethod bankTransactionId").lean<any[]>(),
+  ]);
+  const by = new Map<string, string>();
+  for (const e of paidOut) if (e.paymentMethod) by.set(String(e.bankTransactionId), String(e.paymentMethod));
+  for (const p of paidIn) for (const id of [p.a, p.b]) if (id && p.method) by.set(String(id), p.method);
+  return rows.map((r) => (by.has(r.id) ? { ...r, paymentMethod: by.get(r.id)! } : r));
+}
+
 async function withExpenseCategories(orgId: string, rows: BankTransactionDTO[]): Promise<BankTransactionDTO[]> {
   const ids = [...new Set(rows.flatMap((r) => (r.category ? [] : r.matches.filter((m) => m.type === "expense").map((m) => m.referenceId))))]
     .filter((id) => Types.ObjectId.isValid(id));
@@ -1262,7 +1287,7 @@ export async function listTransactions(
     BankTransaction.countDocuments(filter),
   ]);
   return {
-    data: await withExpenseCategories(orgId, (docs as unknown as BankTransactionDoc[]).map(txToDTO)),
+    data: await withPaymentMethods(orgId, await withExpenseCategories(orgId, (docs as unknown as BankTransactionDoc[]).map(txToDTO))),
     meta: pageMeta(total, page, pageSize),
   };
 }

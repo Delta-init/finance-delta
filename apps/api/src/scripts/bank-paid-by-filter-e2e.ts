@@ -69,8 +69,8 @@ await Invoice.collection.insertMany([
   { organizationId: ORG, invoiceNumber: "IN-C", status: "paid", tagIds: [], payments: [pay("crypto", "crypto1", acc)] },
 ]);
 await Expense.collection.insertMany([
-  { organizationId: ORG, paymentMethod: "card", bankAccountId: acc._id, bankTransactionId: ids.expCard },
-  { organizationId: ORG, paymentMethod: "bank_transfer", bankAccountId: acc._id, bankTransactionId: ids.expBank },
+  { organizationId: ORG, expenseNumber: "EXP-1", paymentMethod: "card", bankAccountId: acc._id, bankTransactionId: ids.expCard },
+  { organizationId: ORG, expenseNumber: "EXP-2", paymentMethod: "bank_transfer", bankAccountId: acc._id, bankTransactionId: ids.expBank },
 ]);
 
 const parse = (q: Record<string, unknown>) => bankTransactionQuerySchema.parse({ pageSize: "100", sort: "date", dir: "asc", ...q });
@@ -106,6 +106,13 @@ s = await sum({ methods: "tabby", methodsNot: "1" });
 check("totals for not tabby: in 9,100, out 1,000", s.count === 6 && s.inMinor === 910_000 && s.outMinor === 100_000, JSON.stringify(s));
 s = await sum({ tagIds: String(SALES) });
 check("totals for Sales: in 3,000, out 50 (the charges)", s.count === 3 && s.inMinor === 300_000 && s.outMinor === 5_000, JSON.stringify(s));
+
+step("4b. Each line says how it was paid");
+const listed = (await svc.listTransactions(String(ORG), String(acc._id), parse({}))).data;
+const how = Object.fromEntries(listed.map((d) => [d.description, d.paymentMethod ?? ""]));
+check("the invoice payments' and the charges line's method", how.tabby1 === "tabby" && how.tabbyFee === "tabby" && how.card1 === "card" && how.crypto1 === "crypto", JSON.stringify(how));
+check("the expenses' method", how.expCard === "card" && how.expBank === "bank_transfer", JSON.stringify(how));
+check("none on a line nothing recorded made", how.byHand === "" && !("paymentMethod" in listed.find((d) => d.description === "byHand")!));
 
 step("5. The other account");
 const there = (await svc.listTransactions(String(ORG), String(other._id), parse({ methods: "tabby" }))).data.map((d) => d.description).join(",");

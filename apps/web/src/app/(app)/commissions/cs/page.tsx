@@ -463,17 +463,33 @@ function MeetingCell({ m, currency }: { m: CsCommissionMeeting | null | undefine
 function CreditsBreakdown({ p, onInvoice }: { p: CsCommissionPerson; onInvoice: (id: string) => void }) {
   const [q, setQ] = useState("");
   const needle = q.trim().toLowerCase();
-  const shown = p.credits.filter((c) => !needle || [c.student, c.txnId, c.invoice?.number, c.initiator, c.meeting?.name, METHOD[c.method] ?? c.method]
-    .some((v) => (v ?? "").toLowerCase().includes(needle)));
+  // By level (the user, 2026-12-09): the levels this person has in the period, as the Level column reads.
+  const [level, setLevel] = useState("all");
+  const levelOf = (c: CsCommissionPerson["credits"][number]) => (c.fromPool ? "Pool share" : `${c.level}${c.position ? ` · ${c.position}` : ""}`);
+  const levels = [...new Set(p.credits.map(levelOf))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const picked = levels.includes(level) ? level : "all";
+  const shown = p.credits.filter((c) => (picked === "all" || levelOf(c) === picked) && (!needle || [c.student, c.txnId, c.invoice?.number, c.initiator, c.meeting?.name, METHOD[c.method] ?? c.method]
+    .some((v) => (v ?? "").toLowerCase().includes(needle))));
   const total = shown.reduce((t, c) => t + (c.amountMinor ?? 0), 0);
   const cur = p.currency;
   // From a finance API older than the AED figures: the USD at the CS Portal's rate, as the totals are.
   const inCur = (minor: number | undefined, usdValue: number) => money(minor ?? Math.round(usdValue * (cur === "INR" ? 100 : 3.67) * 100), cur);
   return (
     <div className="space-y-2">
-      <div className="relative w-64 max-w-full">
-        <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-foreground-muted" />
-        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search student, invoice, mentor…" className="h-8 pl-7 text-xs" />
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative w-64 max-w-full">
+          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-foreground-muted" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search student, invoice, mentor…" className="h-8 pl-7 text-xs" />
+        </div>
+        {levels.length > 1 && (
+          <Select value={picked} onValueChange={setLevel}>
+            <SelectTrigger className="h-8 w-[200px] text-xs" aria-label="Level"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All levels</SelectItem>
+              {levels.map((l) => <SelectItem key={l} value={l}>{l}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        )}
       </div>
       <table className="w-full text-xs">
         <thead className="text-left text-foreground-muted">
@@ -510,7 +526,7 @@ function CreditsBreakdown({ p, onInvoice }: { p: CsCommissionPerson; onInvoice: 
           ))}
           {!shown.length && <tr><td colSpan={9} className="py-3 text-center text-foreground-muted">Nothing matches.</td></tr>}
         </tbody>
-        {needle && shown.length > 0 && (
+        {(needle || picked !== "all") && shown.length > 0 && (
           <tfoot>
             <tr className="border-t border-border font-medium">
               <td colSpan={8} className="py-1 pr-3">{shown.length} of {p.credits.length} credits</td>

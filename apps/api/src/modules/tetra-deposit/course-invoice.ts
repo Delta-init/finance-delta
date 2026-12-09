@@ -127,7 +127,8 @@ export function mixedParts(row: Row, recordedMinor: number): MixedPart[] | null 
     return {
       method: methods[i]!,
       amountMinor,
-      ...(reference ? { reference } : {}),
+      // Decided payment by payment: its own reference, even none (cash) — never the request's one, which is another part's.
+      ...(reference || picks.length ? { reference } : {}),
       ...(currency !== invoiceCurrency ? { original: { currency, amountMinor: Number(p.amountMinor), rate: amountMinor / Number(p.amountMinor) } } : {}),
       receiptUrl: String(p.receiptUrl ?? ""),
     };

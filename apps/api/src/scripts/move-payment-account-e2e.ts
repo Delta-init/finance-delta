@@ -93,7 +93,27 @@ out = run("--undo", file, "--write");
 check("put back: both in the bank again, balances as before", /Put back/.test(out) && String((await payOf(A)).bankAccountId) === bank.id && String((await payOf(B)).bankAccountId) === bank.id
   && (await balanceOf(bank.id)) === before.bank && (await balanceOf(wallet.id)) === before.wallet, out);
 
+step("4. By tag: every such payment of the tag's invoices, whatever its day");
+const tagId = new Types.ObjectId();
+await mongoose.connection.db!.collection("tags").insertOne({ _id: tagId, organizationId: org._id, name: "Tagged", color: "blue" });
+await Invoice.updateMany({ _id: { $in: [two, otherDay, locked].map((x) => new Types.ObjectId(x)) } }, { $set: { tagIds: [tagId] } });
+const byTag = ["--method", "tabby", "--tag", "Tagged", "--from", "Bank", "--to", "Provider"];
+check("a tag with a day or invoice numbers is refused", /Usage/.test(run(...byTag, "--on", "2026-10-31")) && /Usage/.test(run(...byTag, "--invoices", numbers[0]!)));
+check("an unknown tag is said", /No tag is called/.test(run("--method", "tabby", "--tag", "Nope", "--from", "Bank", "--to", "Provider")));
+out = run(...byTag);
+check("shown only: four payments listed, nothing moved", /4 of 4 to move/.test(out) && /Nothing changed/.test(out) && String((await payOf(two)).bankAccountId) === bank.id, out);
+out = run(...byTag, "--write");
+const paysOf = async (id: string) => (await Invoice.findById(id).lean<any>()).payments as any[];
+check("both payments of one invoice and the other day's moved", (await paysOf(two)).every((x) => String(x.bankAccountId) === wallet.id) && String((await payOf(otherDay)).bankAccountId) === wallet.id, out);
+check("the reconciled one refused and still in the bank", /3 moved/.test(out) && /not moved/.test(out) && String((await payOf(locked)).bankAccountId) === bank.id, out);
+check("invoices without the tag untouched", String((await payOf(A)).bankAccountId) === bank.id && String((await payOf(B)).bankAccountId) === bank.id);
+check("the balances follow: 3,000.00 across", (await balanceOf(bank.id)) === before.bank - 300_000 && (await balanceOf(wallet.id)) === before.wallet + 300_000);
+const file2 = /--undo (backups\/\S+\.json)/.exec(out)?.[1] ?? "";
+out = run("--undo", file2, "--write");
+check("undone: balances as before", (await balanceOf(bank.id)) === before.bank && (await balanceOf(wallet.id)) === before.wallet, out);
+
 const { rmSync } = await import("node:fs");
+if (file2) rmSync(file2, { force: true });
 if (file) rmSync(file, { force: true });
 await mongoose.disconnect();
 console.log(`\n${failures ? "\x1b[31m" : "\x1b[32m"}${checks - failures}/${checks} checks passed\x1b[0m`);

@@ -42,7 +42,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { MoneyDisplay } from "@/components/ui/money";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useTableQuery } from "@/lib/use-table-query";
-import { countFilters, useUrlParam } from "@/lib/url-state";
+import { countFilters, useUrlFlag, useUrlListParam, useUrlParam, writeQuery } from "@/lib/url-state";
+import { MultiSelect } from "@/components/ui/multi-select";
+import { useAllTags } from "@/features/tags/api";
+import { TAG_HEX } from "@/features/tags/tag-colors";
+import { PAYMENT_METHODS, paymentMethodLabel } from "@delta/shared";
 import { FilterToggle } from "@/components/ui/filter-toggle";
 import { toast } from "@/lib/toast";
 import { ApiError } from "@/lib/api";
@@ -130,6 +134,12 @@ export default function BankAccountPage({ params }: { params: Promise<{ id: stri
   const [dateFrom, setDateFrom] = useUrlParam("from", "");
   const [dateTo, setDateTo] = useUrlParam("to", "");
   const [source, setSource] = useUrlParam("source", "all");
+  // How a line was paid and its invoice's tags, each kept or left out (the user, 2026-12-09).
+  const [methods, setMethods] = useUrlListParam("method");
+  const [methodsNot, setMethodsNot] = useUrlFlag("methodNot");
+  const [tagIds, setTagIds] = useUrlListParam("tag");
+  const [tagsNot, setTagsNot] = useUrlFlag("tagNot");
+  const { data: allTags } = useAllTags();
   const [filtersOpen, setFiltersOpen] = useState(false);
   // Transactions or Reconciliations (2026-10-23) — a bank account's; kept in the address bar.
   const [tab, setTab] = useUrlParam("tab", "transactions");
@@ -152,15 +162,22 @@ export default function BankAccountPage({ params }: { params: Promise<{ id: stri
   const updateTx = useUpdateBankTransaction(id);
   const deleteTx = useDeleteBankTransaction(id);
 
+  const paidBy = {
+    methods: methods.length ? methods : undefined,
+    methodsNot: methods.length && methodsNot ? "1" : undefined,
+    tagIds: tagIds.length ? tagIds : undefined,
+    tagsNot: tagIds.length && tagsNot ? "1" : undefined,
+  };
   const { data: txData, isLoading: txLoading, isPlaceholderData: txRefreshing } = useBankTransactions(id, {
     ...t.baseParams,
     status: status === "all" ? undefined : status,
     dateFrom: dateFrom || undefined,
     dateTo: dateTo || undefined,
     source: source === "all" ? undefined : source,
+    ...paidBy,
   });
 
-  const hasFilters = status !== "all" || !!dateFrom || !!dateTo || source !== "all" || !!t.q;
+  const hasFilters = status !== "all" || !!dateFrom || !!dateTo || source !== "all" || !!t.q || methods.length > 0 || tagIds.length > 0;
 
   // The table's filters without its paging — what Export and the period's totals read (2026-11-16).
   const filterParams = {
@@ -169,11 +186,13 @@ export default function BankAccountPage({ params }: { params: Promise<{ id: stri
     dateFrom: dateFrom || undefined,
     dateTo: dateTo || undefined,
     source: source === "all" ? undefined : source,
+    ...paidBy,
   };
   const hasRange = !!dateFrom || !!dateTo;
-  const { data: period, isError: periodMissing } = useBankTransactionSummary(id, filterParams, hasRange);
-  const narrowed = status !== "all" || source !== "all" || !!t.q;
-  const rangeLabel = dateFrom && dateTo ? `${toDmy(dateFrom)} – ${toDmy(dateTo)}` : dateFrom ? `From ${toDmy(dateFrom)}` : `Up to ${toDmy(dateTo)}`;
+  // The cards follow any filter, not only dates (2026-12-09); the balance at each end is a date range's alone.
+  const narrowed = status !== "all" || source !== "all" || !!t.q || methods.length > 0 || tagIds.length > 0;
+  const { data: period, isError: periodMissing } = useBankTransactionSummary(id, filterParams, hasRange || narrowed);
+  const rangeLabel = !hasRange ? "All dates" : dateFrom && dateTo ? `${toDmy(dateFrom)} – ${toDmy(dateTo)}` : dateFrom ? `From ${toDmy(dateFrom)}` : `Up to ${toDmy(dateTo)}`;
 
   async function handleTxAction(
     action: () => Promise<unknown>,
@@ -398,7 +417,7 @@ export default function BankAccountPage({ params }: { params: Promise<{ id: stri
 
       {/* The picked dates' totals (the user, 2026-11-16: "when we select a date range, that range's sum also shows in
           the stats"). In, out and net follow every filter; the balances are the account's own at each end. */}
-      {hasRange && !periodMissing && (account.accountType === "petty_cash" || tab !== "reconciliations") && (
+      {(hasRange || narrowed) && !periodMissing && (account.accountType === "petty_cash" || tab !== "reconciliations") && (
         <div className="space-y-2">
           <p className="text-sm font-semibold text-foreground">
             {rangeLabel}
@@ -406,7 +425,7 @@ export default function BankAccountPage({ params }: { params: Promise<{ id: stri
               · {period ? `${period.count} transaction${period.count === 1 ? "" : "s"}` : "…"}{narrowed ? " matching your filters" : ""}
             </span>
           </p>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+          <div className={`grid grid-cols-2 gap-4 ${hasRange ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
             <div className="rounded-lg border border-border bg-surface p-4">
               <p className="text-xs font-medium text-foreground-muted uppercase tracking-wide">Money in</p>
               <MoneyDisplay minor={period?.inMinor ?? 0} currency={account.currency} className="mt-1 text-xl font-semibold text-success" />
@@ -423,14 +442,14 @@ export default function BankAccountPage({ params }: { params: Promise<{ id: stri
                 className={`mt-1 text-xl font-semibold ${(period?.netMinor ?? 0) < 0 ? "text-danger" : "text-foreground"}`} />
               <p className="text-xs text-foreground-subtle mt-1">In − out</p>
             </div>
-            <div className="rounded-lg border border-border bg-surface p-4">
+            {hasRange && <div className="rounded-lg border border-border bg-surface p-4">
               <p className="text-xs font-medium text-foreground-muted uppercase tracking-wide">Balance</p>
               <MoneyDisplay minor={period?.endBalanceMinor ?? 0} currency={account.currency}
                 className={`mt-1 text-xl font-semibold ${(period?.endBalanceMinor ?? 0) < 0 ? "text-danger" : "text-foreground"}`} />
               <p className="text-xs text-foreground-subtle mt-1">
                 {period ? <>from <MoneyDisplay minor={period.startBalanceMinor} currency={account.currency} /> at the start</> : "…"}
               </p>
-            </div>
+            </div>}
           </div>
         </div>
       )}
@@ -540,7 +559,7 @@ export default function BankAccountPage({ params }: { params: Promise<{ id: stri
           />
         </div>
 
-        <FilterToggle open={filtersOpen} onToggle={() => setFiltersOpen((o) => !o)} count={countFilters(status, source, dateFrom, dateTo)} size="sm" />
+        <FilterToggle open={filtersOpen} onToggle={() => setFiltersOpen((o) => !o)} count={countFilters(status, source, dateFrom, dateTo, methods, tagIds)} size="sm" />
 
         {filtersOpen && (<>
         <Select value={status} onValueChange={setStatus}>
@@ -570,6 +589,41 @@ export default function BankAccountPage({ params }: { params: Promise<{ id: stri
 
         <DateField value={dateFrom} onChange={setDateFrom} className="w-[150px]" aria-label="From" clearable />
         <DateField value={dateTo} onChange={setDateTo} className="w-[150px]" aria-label="To" clearable />
+
+        {/* How it was paid and its invoice's tags: kept ("is") or left out ("is not"). */}
+        <div className="flex items-center gap-1">
+          <Select value={methodsNot ? "not" : "is"} onValueChange={(v) => setMethodsNot(v === "not")}>
+            <SelectTrigger className="w-[150px]" aria-label="Keep or leave out these payment methods"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="is">Paid by</SelectItem>
+              <SelectItem value="not">Not paid by</SelectItem>
+            </SelectContent>
+          </Select>
+          <MultiSelect
+            className="w-[220px]"
+            options={PAYMENT_METHODS.map((m) => ({ value: m, label: paymentMethodLabel(m) }))}
+            value={methods}
+            onChange={setMethods}
+            placeholder="Any payment method"
+          />
+        </div>
+        <div className="flex items-center gap-1">
+          <Select value={tagsNot ? "not" : "is"} onValueChange={(v) => setTagsNot(v === "not")}>
+            <SelectTrigger className="w-[150px]" aria-label="Keep or leave out these tags"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="is">Tagged</SelectItem>
+              <SelectItem value="not">Not tagged</SelectItem>
+            </SelectContent>
+          </Select>
+          <MultiSelect
+            className="w-[220px]"
+            options={(allTags ?? []).map((tag) => ({ value: tag.id, label: tag.name, color: TAG_HEX[tag.color] }))}
+            value={tagIds}
+            onChange={setTagIds}
+            placeholder="Any tag"
+            emptyText="No tags yet."
+          />
+        </div>
         </>)}
 
         <Button
@@ -612,6 +666,7 @@ export default function BankAccountPage({ params }: { params: Promise<{ id: stri
               setDateTo("");
               setSource("all");
               t.setQ("");
+              writeQuery({ method: null, methodNot: null, tag: null, tagNot: null });
             }}
           >
             <X className="h-4 w-4" /> Clear

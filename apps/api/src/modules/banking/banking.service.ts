@@ -1190,8 +1190,49 @@ async function transactionFilter(orgId: string, accountId: string, query: BankTr
       .distinct("bankTransactionId");
     and.push({ $or: [own, { _id: { $in: lines } }] });
   }
+  // How it was paid, and its invoice's tags (2026-12-09): through whatever recorded the line.
+  const methods = (query.methods ?? []).filter(Boolean);
+  if (methods.length) {
+    const ids = await linesPaidBy(orgId, accountId, methods);
+    and.push({ _id: query.methodsNot ? { $nin: ids } : { $in: ids } });
+  }
+  const tagIds = (query.tagIds ?? []).filter((t) => Types.ObjectId.isValid(t));
+  if (tagIds.length) {
+    const ids = await linesOfTaggedInvoices(orgId, accountId, tagIds);
+    and.push({ _id: query.tagsNot ? { $nin: ids } : { $in: ids } });
+  }
   if (and.length) filter.$and = and;
   return filter;
+}
+
+/** The lines (and their charges lines) of invoice payments matching `payment`, on invoices matching `invoice`. */
+async function invoicePaymentLines(orgId: string, accountId: string, invoice: Record<string, unknown>, payment: Record<string, unknown>): Promise<Types.ObjectId[]> {
+  const { Invoice } = await import("../invoice/invoice.model");
+  const acc = new Types.ObjectId(accountId);
+  const mine = { bankAccountId: acc, ...payment };
+  const rows = await Invoice.aggregate<{ a: Types.ObjectId | null; b: Types.ObjectId | null }>([
+    { $match: { organizationId: new Types.ObjectId(orgId), ...invoice, payments: { $elemMatch: mine } } },
+    { $unwind: "$payments" },
+    { $match: Object.fromEntries(Object.entries(mine).map(([k, v]) => [`payments.${k}`, v])) },
+    { $project: { _id: 0, a: "$payments.bankTransactionId", b: "$payments.bankChargesTransactionId" } },
+  ]);
+  return rows.flatMap((r) => [r.a, r.b]).filter((id): id is Types.ObjectId => !!id);
+}
+
+/** Lines of this account paid by one of these methods: an invoice payment's, or an expense's. */
+async function linesPaidBy(orgId: string, accountId: string, methods: string[]): Promise<Types.ObjectId[]> {
+  const { Expense } = await import("../expense/expense.model");
+  const [paidIn, paidOut] = await Promise.all([
+    invoicePaymentLines(orgId, accountId, {}, { method: { $in: methods } }),
+    Expense.find({ organizationId: new Types.ObjectId(orgId), bankAccountId: new Types.ObjectId(accountId), paymentMethod: { $in: methods }, bankTransactionId: { $ne: null } })
+      .distinct("bankTransactionId"),
+  ]);
+  return [...paidIn, ...(paidOut as Types.ObjectId[])];
+}
+
+/** Lines of this account that are payments of an invoice carrying one of these tags. */
+function linesOfTaggedInvoices(orgId: string, accountId: string, tagIds: string[]): Promise<Types.ObjectId[]> {
+  return invoicePaymentLines(orgId, accountId, { tagIds: { $in: tagIds.map((t) => new Types.ObjectId(t)) } }, {});
 }
 
 export async function listTransactions(

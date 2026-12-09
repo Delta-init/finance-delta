@@ -15,6 +15,11 @@
  *   bun src/scripts/move-payment-account.ts --method tabby --on 2026-10-31 --from "Bank" --to "Tabby" --invoices IN-00001,IN-00002
  *   bun src/scripts/move-payment-account.ts --method tabby --on 2026-10-31 --from "Bank" --to "Tabby" --invoices IN-00001,IN-00002 --write
  *   bun src/scripts/move-payment-account.ts --undo backups/<file> --write
+ *
+ * Or by tag (the user, 2026-12-09: a tag's payments by one method, whatever their day, into another account) — every
+ * payment by --method in the --from account on every invoice carrying --tag, several on one invoice included:
+ *
+ *   bun src/scripts/move-payment-account.ts --method card --tag "Some tag" --from "Bank A" --to "Bank B" [--write]
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import mongoose from "mongoose";
@@ -68,10 +73,32 @@ try {
   } else {
     const method = flag("--method"), on = flag("--on"), fromName = flag("--from"), toName = flag("--to");
     const numbers = flag("--invoices").split(",").map((x) => x.trim()).filter(Boolean);
-    if (!method || !/^\d{4}-\d{2}-\d{2}$/.test(on) || !fromName || !toName || !numbers.length) {
-      throw new Error('Usage: --method <method> --on YYYY-MM-DD --from "<account>" --to "<account>" --invoices <number>[,<number>…] [--write]');
+    const tagName = flag("--tag").trim();
+    if (!method || !fromName || !toName || (tagName ? !!on || numbers.length > 0 : !/^\d{4}-\d{2}-\d{2}$/.test(on) || !numbers.length)) {
+      throw new Error('Usage: --method <method> --from "<account>" --to "<account>" and either --on YYYY-MM-DD --invoices <number>[,<number>…] or --tag "<tag>" [--write]');
     }
     const todo: (Saved & { p: any })[] = [];
+    let asked = numbers.length;
+    if (tagName) {
+      const tags = await mongoose.connection.db!.collection("tags").find({ name: tagName }).project({ _id: 1 }).toArray();
+      if (!tags.length) throw new Error(`No tag is called "${tagName}"`);
+      const invoices = await Invoice.find({ tagIds: { $in: tags.map((t) => t._id) }, status: { $ne: "void" } }).sort({ invoiceNumber: 1 }).lean<any[]>();
+      asked = 0;
+      for (const inv of invoices) {
+        const accounts = await BankAccount.find({ organizationId: inv.organizationId, accountName: { $in: [fromName, toName] } }).select("accountName currency isActive").lean<any[]>();
+        const from = accounts.find((a) => a.accountName === fromName), to = accounts.find((a) => a.accountName === toName);
+        if (!from || !to) continue;
+        for (const p of inv.payments ?? []) {
+          if (p.method !== method || String(p.bankAccountId ?? "") !== String(from._id)) continue;
+          asked++;
+          const number = String(inv.invoiceNumber ?? "");
+          if (to.isActive === false) { console.log(`${number}: skipped — ${toName} is closed`); continue; }
+          if (to.currency !== from.currency) { console.log(`${number}: skipped — ${toName} is in ${to.currency}, ${fromName} in ${from.currency}`); continue; }
+          console.log(`${number}: ${new Date(p.paidOn).toISOString().slice(0, 10)} ${formatMoney(p.amountMinor, inv.currency ?? "AED")} ${p.receiptNumber ?? ""} ${p.reference ? `ref ${p.reference} ` : ""}— ${fromName} → ${toName}`.replace(/\s+/g, " "));
+          todo.push({ orgId: String(inv.organizationId), invoiceId: String(inv._id), invoiceNumber: number, paymentId: String(p._id), fromId: String(from._id), fromName, toId: String(to._id), toName, p });
+        }
+      }
+    }
     for (const number of numbers) {
       const invoices = await Invoice.find({ invoiceNumber: number, status: { $ne: "void" } }).lean<any[]>();
       const hits: { inv: any; p: any; from: any; to: any }[] = [];
@@ -91,7 +118,7 @@ try {
       todo.push({ orgId: String(inv.organizationId), invoiceId: String(inv._id), invoiceNumber: number, paymentId: String(p._id), fromId: String(from._id), fromName, toId: String(to._id), toName, p });
     }
     const total = todo.reduce((n, s) => n + s.p.amountMinor, 0);
-    console.log(`\n${todo.length} of ${numbers.length} to move, ${formatMoney(total)} in all.`);
+    console.log(`\n${todo.length} of ${asked} to move, ${formatMoney(total)} in all.`);
     if (write && todo.length) {
       mkdirSync("backups", { recursive: true });
       const file = `backups/move-payment-account-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;

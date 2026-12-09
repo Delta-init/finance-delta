@@ -222,6 +222,14 @@ export const bankTransactionQuerySchema = listQuerySchema.extend({
   /** What it was for (2026-10-22): an expense category's slug — its own or its expense's — or "none" for money out with none. */
   category: z.string().max(60).optional(),
   subcategory: z.string().max(60).optional(),
+  /**
+   * How it was paid (2026-12-09): the method of the invoice payment or the expense that made the line. `tagIds`
+   * (listQuerySchema) are its invoice's tags. Each kept, or — `methodsNot` / `tagsNot` — left out. A line nothing
+   * recorded made (typed by hand, a transfer, an unmatched statement line) has neither: gone when kept, there when left out.
+   */
+  methods: z.union([z.string(), z.array(z.string())]).optional().transform(toArray),
+  methodsNot: queryBool,
+  tagsNot: queryBool,
 });
 export type BankTransactionQuery = z.infer<typeof bankTransactionQuerySchema>;
 

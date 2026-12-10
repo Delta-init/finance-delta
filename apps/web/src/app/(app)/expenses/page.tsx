@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Plus, Search, ReceiptText, X, Repeat, PauseCircle, Pencil, Trash2, Tag, Filter, Upload } from "lucide-react";
+import { Plus, Search, ReceiptText, X, Repeat, PauseCircle, Pencil, Trash2, Tag, Filter, Upload, Stamp } from "lucide-react";
 import { type Expense, EXPENSE_PAYMENT_STATUS_LABELS, expensePaymentMethodSchema, paymentMethodLabel } from "@delta/shared";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
@@ -72,6 +72,9 @@ const EXPENSE_EXPORT_COLUMNS: ExportColumn<Expense>[] = [
   { header: "Status", value: (e) => (e.awaitingPayment ? "Waiting for payment" : STATUS_LABELS[e.status] ?? e.status) },
   { header: "Paid by", value: (e) => paymentMethodLabel(e.paymentMethod) },
   { header: "Bank", value: (e) => e.paymentAccount ?? "" },
+  // Paid on payment vouchers (2026-12-10): which, and what is still owed while it is paid only in part.
+  { header: "Vouchers", value: (e) => (e.voucherPayments ?? []).map((p) => p.voucherNumber).join(", ") },
+  { header: "Still owed", value: (e) => (e.partPaid ? e.partPaid.leftMinor / 100 : "") },
   { header: "Bill", value: (e) => e.bill?.number ?? "" },
   { header: "Currency", value: (e) => e.currency },
   { header: "Total", value: (e) => e.totalMinor / 100 },
@@ -159,7 +162,9 @@ export default function ExpensesPage() {
   const listParams = {
     ...t.baseParams,
     status: status === "all" ? undefined : status,
-    paymentStatus: payment === "all" ? undefined : payment,
+    // "Part paid" (2026-12-10) is its own question: a payment voucher paid some of it, not all.
+    paymentStatus: payment === "all" || payment === "part_paid" ? undefined : payment,
+    partPaid: payment === "part_paid" ? "true" : undefined,
     category: category === "all" ? undefined : category,
     subcategory: category === "all" || subcategory === "all" ? undefined : subcategory,
     isRecurring: recurring === "all" ? undefined : recurring === "recurring" ? "true" : "false",
@@ -187,6 +192,9 @@ export default function ExpensesPage() {
   const canRemove = useCan().can("expense:delete");
   // Expenses from a spreadsheet (2026-11-11): the organization's, so for whoever may add them (not own-only claims).
   const canImport = useCan().can("expense:create");
+  // Several ticked, paid together in one payment (2026-12-10) — for whoever may mark expenses paid.
+  const canPay = useCan().can("expense:update");
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const columns: Column<Expense>[] = [
     {
@@ -308,6 +316,12 @@ export default function ExpensesPage() {
           <Badge tone={PAYMENT_TONE[e.paymentStatus] ?? "neutral"} className="w-fit">
             {EXPENSE_PAYMENT_STATUS_LABELS[e.paymentStatus] ?? e.paymentStatus}
           </Badge>
+          {/* A payment voucher paid some of it (2026-12-10). */}
+          {e.partPaid && (
+            <span className="text-xs font-medium text-primary">
+              Part paid · <MoneyDisplay minor={e.partPaid.leftMinor} currency={e.currency} /> left
+            </span>
+          )}
           {/* The date that explains the badge: what it was settled on, or what
               it is being measured against. */}
           {e.paidOn ? (
@@ -443,6 +457,7 @@ export default function ExpensesPage() {
             {Object.entries(EXPENSE_PAYMENT_STATUS_LABELS).map(([k, v]) => (
               <SelectItem key={k} value={k}>{v}</SelectItem>
             ))}
+            <SelectItem value="part_paid">Part paid</SelectItem>
           </SelectContent>
         </Select>
 
@@ -541,6 +556,17 @@ export default function ExpensesPage() {
       {/* An API from before the cards answers 404: the page then simply has none. */}
       {!summary.error && <ExpenseSummaryCards summary={summary.data} loading={summary.isLoading} refreshing={summary.isPlaceholderData} />}
 
+      {/* Ticked expenses paid in one payment (2026-12-10) — only once something is ticked. */}
+      {canPay && selectedIds.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface-muted px-4 py-2.5">
+          <span className="text-sm font-medium">{selectedIds.length} selected</span>
+          <span className="text-xs text-foreground-muted">One payment for all of them: a single line in the bank account. Only approved, unpaid ones go on the voucher.</span>
+          <Button size="sm" className="ml-auto" onClick={() => router.push(`/payment-vouchers/new?expenses=${selectedIds.join(",")}`)}>
+            <Stamp className="h-4 w-4" /> Pay together
+          </Button>
+        </div>
+      )}
+
       <DataTable
         columns={columns}
         data={data?.data}
@@ -554,6 +580,8 @@ export default function ExpensesPage() {
         onPageSizeChange={t.setPageSize}
         onSortChange={t.handleSort}
         onRowClick={(e) => router.push(`/expenses/${e.id}`)}
+        selectable={canPay}
+        onSelectionChange={setSelectedIds}
         isLoading={isLoading} isFetching={isPlaceholderData}
         emptyMessage="No expenses found."
       />

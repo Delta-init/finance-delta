@@ -35,6 +35,7 @@ import reimbursementRoutes from "./modules/reimbursements/reimbursements.routes"
 import billRoutes from "./modules/bill/bill.routes";
 import vendorCreditRoutes from "./modules/vendor-credit/vendor-credit.routes";
 import expenseRoutes from "./modules/expense/expense.routes";
+import paymentVoucherRoutes from "./modules/payment-voucher/payment-voucher.routes";
 import expenseCategoryRoutes from "./modules/expense-category/expense-category.routes";
 import bankingRoutes from "./modules/banking/banking.routes";
 import inventoryRoutes from "./modules/inventory/inventory.routes";
@@ -137,6 +138,8 @@ async function bootstrap() {
   api.use("/bills", billRoutes);
   api.use("/vendor-credits", vendorCreditRoutes);
   api.use("/expenses", expenseRoutes);
+  // One payment out of a bank account for one or more approved expenses (2026-12-10).
+  api.use("/payment-vouchers", paymentVoucherRoutes);
   api.use("/expense-categories", expenseCategoryRoutes);
   api.use("/bank-accounts", bankingRoutes);
   api.use("/inventory", inventoryRoutes);

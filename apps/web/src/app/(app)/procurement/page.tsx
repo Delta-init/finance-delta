@@ -287,6 +287,8 @@ function RecordRow({ r }: { r: ProcurementRecord }) {
                 ? <Badge tone="warning">Waiting for payment</Badge>
                 : expense.paidOn
                 ? <Badge tone="success">Paid {day(expense.paidOn)}</Badge>
+                : (expense.paidMinor ?? 0) > 0
+                ? <Badge tone="primary">Part paid · <MoneyDisplay minor={Math.max(0, (expense.totalMinor ?? 0) - (expense.paidMinor ?? 0))} currency={r.currency} /> left</Badge>
                 : <>({expense.status})</>}
             </span>
           ) : r.purchaseOrderRef ? <span>Reference <span className="text-foreground">{r.purchaseOrderRef}</span></span> : null}

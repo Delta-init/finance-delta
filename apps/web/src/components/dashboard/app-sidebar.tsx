@@ -38,7 +38,7 @@ import {
   ClipboardCheck,
   Coins,
   UserPlus,
-  type LucideIcon, MailCheck, Clock, FileCheck2, ScrollText
+  type LucideIcon, MailCheck, Clock, FileCheck2, ScrollText, Stamp
 } from "lucide-react";
 import { hasPermission, type ApprovalType, type Permission } from "@delta/shared";
 import { useApprovalSummary } from "@/features/approvals/api";
@@ -179,6 +179,8 @@ const NAV: NavGroup[] = [
     items: [
       { href: "/expenses", label: "Expenses", icon: Receipt, enabled: true, permission: ["expense:read", "expense:read:own"], badge: "expense" },
       { href: "/expenses/recurring", label: "Recurring", icon: Repeat, enabled: true, permission: "expense:read" },
+      // One payment out of a bank account for one or more approved expenses (2026-12-10).
+      { href: "/payment-vouchers", label: "Payment vouchers", icon: Stamp, enabled: true, permission: "expense:read" },
       { href: "/budgets", label: "Budgets & Funds", icon: WalletCards, enabled: true, permission: ["budget:read", "budget:read:own", "budget:manage", "budget:request", "budget:approve"], badge: "fund_request" },
     ],
   },

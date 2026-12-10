@@ -78,6 +78,7 @@ const TYPE_OF_AREA: Record<string, ActivityType> = {
   "expense-categories": "expenses",
   reimbursements: "expenses",
   "one-time-payments": "expenses",
+  "payment-vouchers": "expenses",
   advances: "payroll",
   bills: "bills",
   "vendor-credits": "bills",

@@ -2,7 +2,7 @@ import { Types } from "mongoose";
 
 /**
  * Which record a bank line belongs to — the one that made it and keeps it in step: an expense paid from the account,
- * a bill payment, an invoice payment (or its bank charges), a payroll payment (or its reversal). Null for a line
+ * a payment voucher (its one line for every expense it pays, 2026-12-10), a bill payment, an invoice payment (or its bank charges), a payroll payment (or its reversal). Null for a line
  * somebody typed or imported, even when it was matched to a record by hand.
  *
  * Unmatching such a line used to clear its link and let it be deleted while its record still pointed at it — the next
@@ -14,6 +14,10 @@ export async function lineOwner(orgId: string, txId: unknown): Promise<string | 
   const [{ Expense }, { Bill }, { Invoice }, { PayrollRun }] = await Promise.all([
     import("../expense/expense.model"), import("../bill/bill.model"), import("../invoice/invoice.model"), import("../payroll/payroll-run.model"),
   ]);
+  // Before its expenses: one a voucher paid in full names the voucher's line as its own.
+  const { voucherOfLine } = await import("../payment-voucher/payment-voucher.service");
+  const v = await voucherOfLine(orgId, id);
+  if (v) return `payment voucher ${v.voucherNumber} — void the voucher to take it out`;
   const e = await Expense.findOne({ organizationId: org, bankTransactionId: id }).select("expenseNumber").lean<any>();
   if (e) return `expense ${e.expenseNumber ?? ""}`.trim();
   const b = await Bill.findOne({ organizationId: org, "payments.bankTransactionId": id }).select("billNumber").lean<any>();

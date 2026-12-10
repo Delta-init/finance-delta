@@ -173,6 +173,8 @@ import {
 export const expenseQuerySchema = listQuerySchema.extend({
   status: expenseStatusSchema.optional(),
   paymentStatus: expensePaymentStatusSchema.optional(),
+  /** Paid in part on a payment voucher, the rest still owed (2026-12-10). */
+  partPaid: queryBool,
   /** Any category slug (a managed one, not only the old seven), and one of its subcategories (2026-10-21). */
   category: z.string().max(60).optional(),
   subcategory: z.string().max(60).optional(),

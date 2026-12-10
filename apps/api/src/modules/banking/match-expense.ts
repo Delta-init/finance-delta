@@ -54,6 +54,8 @@ export async function expenseCandidates(
     currency: tx.currency,
     status: { $nin: ["voided", "rejected"] },
     bankTransactionId: null,
+    // Part paid on a payment voucher (2026-12-10): the rest is paid on a voucher too.
+    "voucherPayments.0": { $exists: false },
     "source.kind": { $nin: ["bill", "payroll", "psp_settlement"] },
     "lateEntry.state": { $ne: "pending" },
     expenseDate: { $gte: new Date(at - (days + 1) * DAY), $lte: new Date(at + (days + 1) * DAY) },

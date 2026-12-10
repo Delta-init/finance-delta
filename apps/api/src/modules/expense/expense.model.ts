@@ -72,6 +72,22 @@ const expenseSourceSchema = new Schema(
   { _id: false },
 );
 
+/** One payment voucher's payment on it (2026-12-10) — how, when and from where, as the voucher has them. */
+const expenseVoucherPaymentSchema = new Schema(
+  {
+    voucherId: { type: Schema.Types.ObjectId, ref: "PaymentVoucher", required: true },
+    voucherNumber: { type: String, required: true },
+    amountMinor: { type: Number, required: true },
+    paidOn: { type: Date, required: true },
+    paymentMethod: { type: String, default: "" },
+    bankAccountId: { type: Schema.Types.ObjectId, default: null },
+    accountName: { type: String, default: "" },
+    bankTransactionId: { type: Schema.Types.ObjectId, default: null },
+    reference: { type: String, default: "" },
+  },
+  { _id: false },
+);
+
 const expenseSchema = new Schema(
   {
     organizationId: {
@@ -135,6 +151,14 @@ const expenseSchema = new Schema(
      */
     dueDate: { type: Date },
     paidOn: { type: Date },
+    /**
+     * Paid on payment vouchers (2026-12-10, payment-voucher.service.ts): each voucher's payment on it, and their sum.
+     * Paid less than its total it is "part paid" — `paidOn` stays empty until a voucher pays the rest, and is then
+     * that voucher's day. Such an expense never has a line of its own in Banking: a voucher has one line for all it
+     * pays, and `bankTransactionId` names the line of the voucher that paid the last of it.
+     */
+    paidMinor: { type: Number, default: 0 },
+    voucherPayments: { type: [expenseVoucherPaymentSchema], default: [] },
     approvedById: { type: Schema.Types.ObjectId, ref: "User" },
     approvedByName: { type: String },
     approvedAt: { type: Date },

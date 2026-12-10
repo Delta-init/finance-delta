@@ -163,6 +163,12 @@ export default function RefundVouchersPage() {
                 </div>
               ))}
             {!!s?.due.length && <Link href="/expenses?payment=refund_due" className="text-xs text-primary hover:underline">See them in Expenses</Link>}
+            {/* Closed with a deduction (2026-12-10): what vendors kept — a charge expense now, no longer owed. */}
+            {(s?.deducted ?? []).map((g) => (
+              <p key={g.currency} className="text-xs text-foreground-muted">
+                Kept by vendors: <MoneyDisplay minor={g.deductedMinor} currency={g.currency} className="tabular-nums" /> on {g.count.toLocaleString("en-US")} closed
+              </p>
+            ))}
           </Card>
           <Card className="space-y-1.5 p-4">
             <p className="text-xs font-medium uppercase tracking-wide text-foreground-muted">Voided</p>

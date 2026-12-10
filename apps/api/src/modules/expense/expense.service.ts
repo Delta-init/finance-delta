@@ -229,6 +229,8 @@ function voucherView(doc: unknown): { partPaid?: ExpenseDTO["partPaid"]; voucher
 
 interface CancellationEntry {
   cancelledOn: Date; reason: string; byName?: string; reversalId?: unknown; reversalNumber?: string; refundableMinor: number;
+  unpaidMinor?: number;
+  closed?: { on: Date; reason: string; byName?: string; chargeId?: unknown; chargeNumber?: string; amountMinor: number } | null;
 }
 interface RefundEntry { voucherId: unknown; voucherNumber: string; amountMinor: number; receivedOn: Date; paymentMethod?: string; accountName?: string; reference?: string }
 const cancellationOf = (doc: unknown) => ((doc as { cancellation?: CancellationEntry | null }).cancellation ?? null) as CancellationEntry | null;
@@ -236,24 +238,44 @@ const cancellationOf = (doc: unknown) => ((doc as { cancellation?: CancellationE
 export const isCancelledPurchase = (doc: unknown): boolean => Boolean(cancellationOf(doc));
 /** Whether it is the reversal of a cancelled purchase: made, and unmade, only from that purchase. */
 export const isCancellationReversal = (doc: unknown): boolean => (doc as { source?: { kind?: string } }).source?.kind === "cancellation";
+/** Whether it is what a vendor kept on a cancelled purchase closed with a deduction: made, and unmade, only from that purchase. */
+export const isCancellationCharge = (doc: unknown): boolean => (doc as { source?: { kind?: string } }).source?.kind === "cancellation_charge";
+/** Whether a cancelled purchase was closed with what the vendor kept — nothing more is owed back on it. */
+export const isClosedWithDeduction = (doc: unknown): boolean => Boolean(cancellationOf(doc)?.closed);
 
 /** What a cancelled purchase shows, and what its reversal shows of it. */
-function cancellationView(doc: unknown): Pick<ExpenseDTO, "cancellation" | "refunds" | "cancels"> {
+function cancellationView(doc: unknown): Pick<ExpenseDTO, "cancellation" | "refunds" | "cancels" | "chargeOf"> {
   const d = doc as { source?: { kind?: string; key?: string }; expenseNumber?: string; refunds?: RefundEntry[] | null };
   if (isCancellationReversal(doc)) {
     return { cancels: { id: String(d.source?.key ?? "").replace(/^cancel:/, ""), number: String(d.expenseNumber ?? "").replace(/-C\d*$/, "") } };
+  }
+  if (isCancellationCharge(doc)) {
+    return { chargeOf: { id: String(d.source?.key ?? "").replace(/^charge:/, ""), number: String(d.expenseNumber ?? "").replace(/-D\d*$/, "") } };
   }
   const c = cancellationOf(doc);
   if (!c) return {};
   const refunds = (d.refunds ?? []) as RefundEntry[];
   const refunded = refunds.reduce((n, r) => n + (Number(r.amountMinor) || 0), 0);
   const refundable = Number(c.refundableMinor) || 0;
+  const closed = c.closed ?? null;
+  const unpaid = Number(c.unpaidMinor) || 0;
   return {
     cancellation: {
       cancelledOn: dateOnly(new Date(c.cancelledOn)), reason: c.reason, byName: c.byName ?? "",
       ...(c.reversalId ? { reversal: { id: String(c.reversalId), number: c.reversalNumber ?? "" } } : {}),
-      refundableMinor: refundable, refundedMinor: refunded, leftMinor: Math.max(0, refundable - refunded),
-      status: refunded <= 0 ? "refund_pending" : refunded >= refundable ? "fully_refunded" : "partially_refunded",
+      refundableMinor: refundable, refundedMinor: refunded,
+      // Closed with what the vendor kept (2026-12-10): nothing more is owed back, whatever came.
+      leftMinor: closed ? 0 : Math.max(0, refundable - refunded),
+      status: closed ? "closed_with_deduction" : refunded <= 0 ? "refund_pending" : refunded >= refundable ? "fully_refunded" : "partially_refunded",
+      ...(unpaid > 0 ? { unpaidMinor: unpaid } : {}),
+      ...(closed
+        ? {
+            closed: {
+              on: dateOnly(new Date(closed.on)), reason: closed.reason, byName: closed.byName ?? "", deductedMinor: Number(closed.amountMinor) || 0,
+              ...(closed.chargeId ? { charge: { id: String(closed.chargeId), number: closed.chargeNumber ?? "" } } : {}),
+            },
+          }
+        : {}),
     },
     ...(refunds.length
       ? {
@@ -275,7 +297,11 @@ function cancellationView(doc: unknown): Pick<ExpenseDTO, "cancellation" | "refu
  */
 export function refuseCancelled(doc: unknown, what: string): void {
   if (!isCancelledPurchase(doc)) return;
-  throw new AppError("CONFLICT", `${(doc as { expenseNumber?: string }).expenseNumber ?? "This expense"} is a cancelled purchase waiting for its refund — it can't be ${what}. Undo the cancellation first.`);
+  const number = (doc as { expenseNumber?: string }).expenseNumber ?? "This expense";
+  if (isClosedWithDeduction(doc)) {
+    throw new AppError("CONFLICT", `${number} is a cancelled purchase closed with the vendor's deduction — it can't be ${what}. Reopen it, then undo the cancellation first.`);
+  }
+  throw new AppError("CONFLICT", `${number} is a cancelled purchase waiting for its refund — it can't be ${what}. Undo the cancellation first.`);
 }
 
 /** Refused while a payment voucher stands on it: what it paid is the voucher's, undone by voiding the voucher. */
@@ -375,6 +401,11 @@ function refuseBillExpense(doc: unknown): void {
     const number = String((doc as { expenseNumber?: string }).expenseNumber ?? "This expense");
     throw new AppError("CONFLICT", `${number} takes the cancelled purchase ${number.replace(/-C\d*$/, "")} out of spending — undo the cancellation there to change it.`);
   }
+  // What the vendor kept on a cancelled purchase (2026-12-10): it goes with the closing.
+  if (isCancellationCharge(doc)) {
+    const number = String((doc as { expenseNumber?: string }).expenseNumber ?? "This expense");
+    throw new AppError("CONFLICT", `${number} is what the vendor kept on the cancelled purchase ${number.replace(/-D\d*$/, "")} — reopen its refund there to change it.`);
+  }
   const bill = billOfExpense(doc);
   if (bill) throw new AppError("CONFLICT", `${(doc as { expenseNumber?: string }).expenseNumber ?? "This expense"} comes from bill ${bill.billNumber} — change it on the bill.`);
   // A PSP settlement's fee (2026-11-06): it goes with the settlement.
@@ -457,7 +488,7 @@ async function expenseListFilter(orgId: string, query: ExpenseQuery, scope: Scop
   if (query.partPaid) and.push({ paidOn: null, paidMinor: { $gt: 0 } });
   // Cancelled after payment (2026-12-10): every one, or those whose money has not all come back.
   if (query.refund === "any") and.push({ cancellation: { $ne: null } });
-  else if (query.refund === "due") and.push({ cancellation: { $ne: null }, $expr: { $gt: ["$cancellation.refundableMinor", { $ifNull: ["$refundedMinor", 0] }] } });
+  else if (query.refund === "due") and.push({ cancellation: { $ne: null }, "cancellation.closed": null, $expr: { $gt: ["$cancellation.refundableMinor", { $ifNull: ["$refundedMinor", 0] }] } });
 
   // Applied after the caller's own filters, and not from `query`, so asking
   // for somebody else's expenses narrows the result to nothing instead of
@@ -1032,6 +1063,11 @@ export async function voidExpense(orgId: string, id: string): Promise<ExpenseDTO
   await assertDebitMovable(orgId, (doc as unknown as { bankTransactionId?: unknown }).bankTransactionId);
   await doc.save();
   await withdrawLateFor(orgId, "expense", doc._id);
+  // An HRMS purchase request's: HRMS hears it is cancelled (2026-12-10) — sent, not waited for.
+  if (isProcurement(doc)) {
+    const { tellHrmsPurchaseState } = await import("../procurement/hrms-purchase-state");
+    tellHrmsPurchaseState(orgId, doc._id);
+  }
   return syncedDTO(orgId, doc._id);
 }
 
@@ -1077,7 +1113,7 @@ export async function deleteExpense(
 export async function removeExpense(orgId: string, id: string): Promise<string> {
   const doc = await Expense.findOne({ _id: id, organizationId: orgId });
   if (!doc) throw new AppError("NOT_FOUND", "Expense not found");
-  if (isCancellationReversal(doc)) refuseBillExpense(doc);
+  if (isCancellationReversal(doc) || isCancellationCharge(doc)) refuseBillExpense(doc);
   refuseVoucherPaid(doc, "deleted");
   // Its line in the bank goes with it — not once a bank statement was reconciled against it.
   const line = (doc as unknown as { bankTransactionId?: unknown }).bankTransactionId;

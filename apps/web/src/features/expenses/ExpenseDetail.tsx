@@ -173,6 +173,10 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
   // nothing to settle.
   // A bill's own expense (2026-10-23) follows its bill: nothing is done to it here.
   const fromBill = expense.bill ?? null;
+  // A cancelled purchase, its reversal, or what the vendor kept: voided, deleted and unpaid only through the cancellation.
+  const refundOwned = Boolean(expense.cancellation || expense.cancels || expense.chargeOf);
+  // Cancelled while only part paid: its "paid" day is the cancellation's, so it is shown as cancelled, not paid.
+  const cancelledPartPaid = (expense.cancellation?.unpaidMinor ?? 0) > 0;
   const canMarkPaid =
     !fromBill && can("expense:update") && !["voided", "rejected"].includes(expense.status);
 
@@ -206,6 +210,8 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
                 and the second is the one nobody could answer before. */}
             {awaitingPayment ? (
               <Badge tone="warning">Waiting for payment</Badge>
+            ) : cancelledPartPaid ? (
+              <Badge tone="neutral">Cancelled · part paid</Badge>
             ) : (
               <Badge tone={PAYMENT_TONE[expense.paymentStatus] ?? "neutral"}>
                 {EXPENSE_PAYMENT_STATUS_LABELS[expense.paymentStatus] ?? expense.paymentStatus}
@@ -257,12 +263,13 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
               </Button>
             </>
           )}
-          {!fromBill && expense.status === "approved" && (
+          {/* A cancelled purchase, its reversal and the vendor's charge are changed from the refund card below (2026-12-10). */}
+          {!fromBill && !refundOwned && expense.status === "approved" && (
             <Button variant="outline" size="sm" onClick={() => handleAction(() => voidExpense.mutateAsync(undefined), "Expense voided")} loading={voidExpense.isPending}>
               <Ban className="h-4 w-4" /> Void
             </Button>
           )}
-          {!fromBill && can("expense:delete") && (
+          {!fromBill && !refundOwned && can("expense:delete") && (
             <Button variant="outline" size="sm" onClick={() => setDeleteOpen(true)} className="text-danger hover:border-danger/50">
               <Trash2 className="h-4 w-4" /> Delete
             </Button>
@@ -306,7 +313,7 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
                   <Button size="sm"><Stamp className="h-4 w-4" /> Pay the rest</Button>
                 </Link>
               )
-            ) : expense.cancellation || expense.cancels ? null : expense.paidOn ? (
+            ) : expense.cancellation || expense.cancels || expense.chargeOf ? null : expense.paidOn ? (
               <Button
                 variant="outline"
                 size="sm"
@@ -355,7 +362,9 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
           <p className="font-medium">
             {expense.partPaid
               ? `Part paid — ${formatMoney(expense.partPaid.leftMinor, expense.currency)} of ${formatMoney(expense.totalMinor, expense.currency)} still owed`
-              : "Paid on a payment voucher"}
+              : cancelledPartPaid
+                ? `Part paid before it was cancelled — ${formatMoney(expense.cancellation?.refundableMinor ?? 0, expense.currency)} of ${formatMoney(expense.totalMinor, expense.currency)}`
+                : "Paid on a payment voucher"}
           </p>
           <p className="mt-0.5 text-foreground-muted">
             {expense.partPaid ? `${formatMoney(expense.partPaid.paidMinor, expense.currency)} paid on ` : "On "}
@@ -365,7 +374,10 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
                 <Link href={`/payment-vouchers/${p.voucherId}`} className="font-medium text-primary hover:underline">{p.voucherNumber}</Link>
               </span>
             ))}
-            {expense.partPaid ? ". The rest is paid on another voucher." : ". To undo the payment, void the voucher."}
+            {expense.partPaid ? ". The rest is paid on another voucher."
+              : cancelledPartPaid ? ". The rest was never paid and is no longer owed."
+              : refundOwned ? ". The payment stands while the purchase is cancelled."
+              : ". To undo the payment, void the voucher."}
           </p>
         </div>
       )}

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Plus, Search, ReceiptText, X, Repeat, PauseCircle, Pencil, Trash2, Tag, Filter, Upload, Stamp } from "lucide-react";
 import { type Expense, EXPENSE_PAYMENT_STATUS_LABELS, EXPENSE_REFUND_STATUS_LABELS, expensePaymentMethodSchema, paymentMethodLabel } from "@delta/shared";
+import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -76,7 +77,7 @@ const EXPENSE_EXPORT_COLUMNS: ExportColumn<Expense>[] = [
   { header: "Vouchers", value: (e) => (e.voucherPayments ?? []).map((p) => p.voucherNumber).join(", ") },
   { header: "Still owed", value: (e) => (e.partPaid ? e.partPaid.leftMinor / 100 : "") },
   // Cancelled after payment (2026-12-10): how far its refund has come, and what the vendor still owes back.
-  { header: "Refund", value: (e) => (e.cancellation ? EXPENSE_REFUND_STATUS_LABELS[e.cancellation.status] : e.cancels ? `Reversal of ${e.cancels.number}` : "") },
+  { header: "Refund", value: (e) => (e.cancellation ? EXPENSE_REFUND_STATUS_LABELS[e.cancellation.status] : e.cancels ? `Reversal of ${e.cancels.number}` : e.chargeOf ? `Kept by the vendor on ${e.chargeOf.number}` : "") },
   { header: "Owed back", value: (e) => (e.cancellation ? e.cancellation.leftMinor / 100 : "") },
   { header: "Bill", value: (e) => e.bill?.number ?? "" },
   { header: "Currency", value: (e) => e.currency },
@@ -318,18 +319,24 @@ export default function ExpensesPage() {
       header: "Payment",
       cell: (e) => (
         <div className="flex flex-col gap-0.5">
-          <Badge tone={PAYMENT_TONE[e.paymentStatus] ?? "neutral"} className="w-fit">
-            {EXPENSE_PAYMENT_STATUS_LABELS[e.paymentStatus] ?? e.paymentStatus}
-          </Badge>
+          {/* Cancelled while only part paid (2026-12-10): its "paid" day is the cancellation's — shown as cancelled. */}
+          {(e.cancellation?.unpaidMinor ?? 0) > 0 ? (
+            <Badge tone="neutral" className="w-fit">Cancelled · part paid</Badge>
+          ) : (
+            <Badge tone={PAYMENT_TONE[e.paymentStatus] ?? "neutral"} className="w-fit">
+              {EXPENSE_PAYMENT_STATUS_LABELS[e.paymentStatus] ?? e.paymentStatus}
+            </Badge>
+          )}
           {/* A payment voucher paid some of it (2026-12-10). */}
           {/* Its purchase was cancelled after it was paid (2026-12-10) — or it is the reversal of one. */}
           {e.cancellation && (
-            <span className="text-xs font-medium text-warning">
+            <span className={cn("text-xs font-medium", e.cancellation.leftMinor > 0 ? "text-warning" : "text-foreground-muted")}>
               {EXPENSE_REFUND_STATUS_LABELS[e.cancellation.status]}
               {e.cancellation.leftMinor > 0 && <> · <MoneyDisplay minor={e.cancellation.leftMinor} currency={e.currency} /> owed back</>}
             </span>
           )}
           {e.cancels && <span className="text-xs text-foreground-muted">Reversal of {e.cancels.number}</span>}
+          {e.chargeOf && <span className="text-xs text-foreground-muted">Kept by the vendor on {e.chargeOf.number}</span>}
           {e.partPaid && (
             <span className="text-xs font-medium text-primary">
               Part paid · <MoneyDisplay minor={e.partPaid.leftMinor} currency={e.currency} /> left

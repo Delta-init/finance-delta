@@ -12,6 +12,12 @@ import { listQuerySchema } from "./query.schema";
  *     the expense. Several are allowed; the purchase is "refund pending", "partly refunded", then "refunded".
  *   - A refund voucher is not edited: voided, with a reason, its line leaves the account and the vendor owes again.
  *
+ *   - Close with deduction (2026-12-10): the vendor kept part of it — a cancellation charge — and confirmed so in
+ *     writing. What is still owed back becomes a charge expense on that day, and nothing more is owed. Reopened, the
+ *     charge goes and the money is owed back again.
+ *   - A part-paid purchase is cancelled the same way: the vendor owes back what was paid, and the unpaid rest is no
+ *     longer owed to them.
+ *
  * A refund is never revenue: it is the same money back.
  */
 
@@ -19,13 +25,14 @@ const objectId = z.string().regex(/^[a-f\d]{24}$/i, "Not a valid id");
 const day = (message: string) => z.string().regex(/^\d{4}-\d{2}-\d{2}$/, message);
 
 /** How far a cancelled purchase's money has come back. */
-export const expenseRefundStatusSchema = z.enum(["refund_pending", "partially_refunded", "fully_refunded"]);
+export const expenseRefundStatusSchema = z.enum(["refund_pending", "partially_refunded", "fully_refunded", "closed_with_deduction"]);
 export type ExpenseRefundStatus = z.infer<typeof expenseRefundStatusSchema>;
 
 export const EXPENSE_REFUND_STATUS_LABELS: Record<ExpenseRefundStatus, string> = {
   refund_pending: "Refund pending",
   partially_refunded: "Partly refunded",
   fully_refunded: "Refunded",
+  closed_with_deduction: "Closed with deduction",
 };
 
 export const cancelPurchaseSchema = z.object({
@@ -33,6 +40,22 @@ export const cancelPurchaseSchema = z.object({
   reason: z.string().trim().min(3, "Say why it was cancelled").max(500),
 });
 export type CancelPurchaseInput = z.infer<typeof cancelPurchaseSchema>;
+
+/**
+ * Closing a cancelled purchase with what the vendor kept (2026-12-10). The amount is never typed: it is what is still
+ * owed back on that day. The vendor's own confirmation is attached — without it the money stays owed.
+ */
+export const closeWithDeductionSchema = z.object({
+  closedOn: day("Pick the day the vendor confirmed the deduction"),
+  reason: z.string().trim().min(3, "Say what the vendor kept it for").max(500),
+  /** Where the charge is filed; left out, the purchase's own category. */
+  category: z.string().trim().min(1).max(80).optional(),
+  subcategory: z.string().trim().max(80).optional(),
+  /** VAT inside the charge, only when the vendor billed it with VAT. */
+  taxPct: z.number().min(0).max(100).optional(),
+  attachments: z.array(expenseAttachmentInputSchema).min(1, "Attach the vendor's confirmation of the deduction").max(10),
+});
+export type CloseWithDeductionInput = z.infer<typeof closeWithDeductionSchema>;
 
 export const refundVoucherStatusSchema = z.enum(["received", "voided"]);
 export type RefundVoucherStatus = z.infer<typeof refundVoucherStatusSchema>;
@@ -100,6 +123,8 @@ export interface RefundSummary {
   count: number;
   voided: number;
   byCurrency: { currency: string; count: number; totalMinor: number }[];
-  /** Cancelled purchases whose money has not all come back — whatever the filters. */
+  /** Cancelled purchases whose money has not all come back — whatever the filters. Not those closed with a deduction. */
   due: { currency: string; count: number; leftMinor: number }[];
+  /** What vendors kept on purchases closed with a deduction — whatever the filters. */
+  deducted: { currency: string; count: number; deductedMinor: number }[];
 }

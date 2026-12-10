@@ -3,7 +3,7 @@
  * scratch database, with the expense, payment voucher, banking and dashboard services it leans on.
  *
  * What it proves:
- *   - cancelling: only an approved expense paid in full; the expense, its payment and its line in Banking stand;
+ *   - cancelling: only an approved expense with money paid on it; the expense, its payment and its line in Banking stand;
  *     a reversal (the same amounts, minus) on the day of the cancellation takes it out of spending and of VAT;
  *     the vendor owes what was paid; "refund pending";
  *   - a cancelled purchase and its reversal are not voided, deleted, marked unpaid or given another amount, and the
@@ -15,7 +15,11 @@
  *     its line is reconciled;
  *   - undoing a cancellation: refused while a refund stands; otherwise the reversal goes and the expense is an
  *     ordinary paid one again — cancelled again later, it works;
- *   - the lists, the filters and the cards.
+ *   - the lists, the filters and the cards;
+ *   - closing with what the vendor kept: only with the vendor's confirmation, only what is still owed; a charge
+ *     expense books it; no refund in or out while closed; reopened, the charge goes;
+ *   - cancelling a part-paid purchase: the vendor owes back what was paid, the rest is no longer owed to them;
+ *   - the Financial position's "owed back by vendors" line, and what HRMS is told about a purchase request.
  *
  * Run through scripts/refund-voucher-e2e.sh (throwaway mongod, no .env anywhere).
  */
@@ -33,8 +37,8 @@ const pv = await import("../modules/payment-voucher/payment-voucher.service");
 const rv = await import("../modules/refund-voucher/refund-voucher.service");
 const { lineOwner } = await import("../modules/banking/line-owner");
 const {
-  createPaymentVoucherSchema, createRefundVoucherSchema, cancelPurchaseSchema, voidRefundVoucherSchema, refundVoucherQuerySchema, expenseQuerySchema,
-  updateExpenseSchema, describeActivity,
+  createPaymentVoucherSchema, createRefundVoucherSchema, cancelPurchaseSchema, closeWithDeductionSchema, voidRefundVoucherSchema, refundVoucherQuerySchema, expenseQuerySchema,
+  updateExpenseSchema, describeActivity, EXPENSE_TAXONOMY,
 } = await import("@delta/shared");
 
 let failures = 0, checks = 0;
@@ -110,7 +114,7 @@ const draft = await expense("Printer", 50_000, { status: "draft" });
 const billed = await expense("Bill's expense", 50_000, { paidOn: new Date(D5), source: { kind: "bill", key: "bill:1", billId: new Types.ObjectId(), billNumber: "BILL-1" } });
 await pay(partPaid, 100_000);
 check("not one that is not paid — void it instead", (await refused(cancel(unpaid), /not paid — void it/)) === "");
-check("not one only part paid", (await refused(cancel(partPaid), /only part paid/)) === "");
+check("one part paid is not cancelled before its last payment (it is cancelled in step 11)", (await refused(cancel(partPaid, D9), /last paid on/)) === "");
 check("not one that is not approved", (await refused(cancel(draft), /not approved/)) === "");
 check("not a bill's expense", (await refused(cancel(billed), /bill's expense/)) === "");
 const v1 = await pay(equipment, 525_000);
@@ -263,12 +267,119 @@ check("cancelled: the P&L, the category report and the expense analysis are each
   b0.pl - b1.pl === 420_000 && b0.byCategory - b1.byCategory === 420_000 && b0.analysis - b1.analysis === 420_000, j([b0, b1]));
 check("…and nothing else moved: no payment was made or unmade, nothing is payable, the bank is where it was, income is untouched",
   b1.made === b0.made && b1.payables === b0.payables && b1.available === b0.available && b1.inflows === b0.inflows && b1.income === b0.income);
-await refund(monitors, 300_000);
+const monitorsRefund = await refund(monitors, 300_000);
 const b2 = await books();
 check("3,000.00 back: the bank is up by it, as an operating receipt — never as money collected from customers",
   b2.available - b1.available === 300_000 && b2.otherReceipts - b1.otherReceipts === 300_000 && b2.collections === b1.collections && b2.inflows - b1.inflows === 300_000, j([b1, b2]));
 check("…and spending is not touched by the refund: the reversal already took it out; income is untouched",
   b2.pl === b1.pl && b2.byCategory === b1.byCategory && b2.analysis === b1.analysis && b2.income === b1.income);
+
+// ───────────────────────────────────────────────────────────────────────────────
+step("10. Closing with what the vendor kept");
+const position = async () => (await fp.financialReport(org, "position", FROM, today)) as any;
+const owedBack = (r: any) => fpLine(r, "have", "have:vendor_refunds");
+const closeIt = (id: string, more: Record<string, unknown> = {}) => rv.closeWithDeduction(org, id, closeWithDeductionSchema.parse({
+  closedOn: today, reason: "Cancellation charge, as the order was already packed", attachments: receipt("vendor-letter.pdf"), ...more,
+}), String(boss));
+check("the vendor's confirmation is needed", !closeWithDeductionSchema.safeParse({ closedOn: today, reason: "Cancellation charge", attachments: [] }).success);
+check("a reason is needed", !closeWithDeductionSchema.safeParse({ closedOn: today, reason: "", attachments: receipt() }).success);
+check("only a cancelled purchase", (await refused(closeIt(unpaid), /not a cancelled purchase/)) === "");
+check("not one whose money all came back", (await refused(closeIt(equipment), /the vendor kept nothing/)) === "");
+check("not before it was cancelled", (await refused(closeIt(monitors, { closedOn: D5 }), /can't have been confirmed before/)) === "");
+check("not before its last refund", (await refused(closeIt(monitors, { closedOn: D1 }), /close it on that day or after/)) === "");
+check("not in the future", (await refused(closeIt(monitors, { closedOn: "2099-01-01" }), /future/)) === "");
+check("not under a category that does not exist", (await refused(closeIt(monitors, { category: "no_such_category" }), /Unknown expense category/)) === "");
+const p0 = await position();
+check("Financial position: 1,200.00 owed back by vendors — the one purchase still waiting", owedBack(p0) === 120_000 && p0.rows.filter((x: any) => x.line === "vendor_refunds").length === 1, j([owedBack(p0)]));
+e = await closeIt(monitors);
+check("closed with deduction: nothing more owed; the vendor kept 1,200.00", e.cancellation?.status === "closed_with_deduction" && e.cancellation.leftMinor === 0 && e.cancellation.refundedMinor === 300_000
+  && e.cancellation.closed?.deductedMinor === 120_000 && e.cancellation.closed.on === today && e.cancellation.closed.byName === "Manager Mira", j(e.cancellation));
+const chargeId = e.cancellation!.closed!.charge!.id;
+const charge = await get(chargeId);
+check("its charge: EXP-00007-D, 1,200.00, on the day it was closed, approved and settled, never in Banking", charge.expenseNumber === "EXP-00007-D" && charge.totalMinor === 120_000 && charge.amountMinor === 120_000
+  && charge.taxMinor === 0 && charge.expenseDate === today && charge.status === "approved" && charge.paidOn === today && !charge.inBank, j([charge.expenseNumber, charge.totalMinor, charge.taxMinor, charge.expenseDate]));
+check("the charge: the purchase's category, the vendor's confirmation on it, names its purchase", charge.category === "office_supplies" && charge.attachments.length === 1 && charge.attachments[0]!.name === "vendor-letter.pdf"
+  && charge.chargeOf?.id === monitors && charge.chargeOf.number === "EXP-00007", j([charge.category, charge.attachments, charge.chargeOf]));
+const b3 = await books();
+check("spending is up by the 1,200.00 the vendor kept — and nothing moved in the bank or in payments",
+  b3.pl - b2.pl === 120_000 && b3.byCategory - b2.byCategory === 120_000 && b3.analysis - b2.analysis === 120_000 && b3.available === b2.available && b3.inflows === b2.inflows && b3.made === b2.made && b3.payables === b2.payables, j([b2, b3]));
+check("Financial position: nothing owed back any more", owedBack(await position()) === 0);
+const cards3 = await rv.refundSummary(org, refundVoucherQuerySchema.parse({}));
+check("cards: nothing still owed back; 1,200.00 kept by vendors on one purchase", cards3.due.length === 0 && cards3.deducted.length === 1 && cards3.deducted[0]!.deductedMinor === 120_000 && cards3.deducted[0]!.count === 1, j(cards3));
+check("Expenses, refund due: not this one; every cancelled one: still there", (await ex.listExpenses(org, expenseQuerySchema.parse({ refund: "due" }), ALL)).meta.total === 0
+  && (await ex.listExpenses(org, expenseQuerySchema.parse({ refund: "any" }), ALL)).data.some((x) => x.id === monitors));
+check("no more money back is recorded while it is closed", (await refused(refund(monitors, 1_000), /closed with the vendor's deduction — reopen/)) === "");
+check("its refund voucher is not voided while it is closed", (await refused(rv.voidRefundVoucher(org, monitorsRefund.id, { reason: "wrong one" }, String(boss)), /reopen it before voiding RV-/)) === "");
+check("the cancellation is not undone while it is closed", (await refused(rv.undoCancellation(org, monitors), /reopen it first/)) === "");
+check("not closed twice", (await refused(closeIt(monitors), /closed with a deduction already/)) === "");
+check("the purchase is not voided", (await refused(ex.voidExpense(org, monitors), /closed with the vendor's deduction/)) === "");
+check("the charge is not voided, deleted, edited or cancelled", (await refused(ex.voidExpense(org, chargeId), /reopen its refund there/)) === ""
+  && (await refused(ex.removeExpense(org, chargeId), /reopen its refund there/)) === ""
+  && (await refused(ex.updateExpense(org, chargeId, updateExpenseSchema.parse({ description: "x" }), ALL), /reopen its refund there/)) === ""
+  && (await refused(cancel(chargeId), /kept on a cancelled purchase/)) === "");
+check("the Logs page files the closing as a change, the reopening as a restore",
+  describeActivity("POST", `/expenses/${monitors}/close-with-deduction`)?.action === "changed" && describeActivity("POST", `/expenses/${monitors}/reopen-refund`)?.action === "restored");
+e = await rv.reopenRefund(org, monitors);
+check("reopened: partly refunded again, 1,200.00 owed back; the charge is gone", e.cancellation?.status === "partially_refunded" && e.cancellation.leftMinor === 120_000 && !e.cancellation.closed
+  && !(await Expense.exists({ organizationId: ORG, expenseNumber: "EXP-00007-D" })), j(e.cancellation));
+const b4 = await books();
+check("…and the books are where they were before it was closed", b4.pl === b2.pl && b4.byCategory === b2.byCategory && b4.analysis === b2.analysis && owedBack(await position()) === 120_000);
+check("not reopened twice", (await refused(rv.reopenRefund(org, monitors), /not closed with a deduction/)) === "");
+const tax = EXPENSE_TAXONOMY.find((c) => c.subcategories.length > 0)!;
+e = await closeIt(monitors, { taxPct: 5, category: tax.slug, subcategory: tax.subcategories[0]!.slug });
+const charge2 = await get(e.cancellation!.closed!.charge!.id);
+check("closed again, billed with 5% VAT under another category: 1,142.86 + 57.14 inside the same 1,200.00", charge2.totalMinor === 120_000 && charge2.amountMinor === 114_286 && charge2.taxMinor === 5_714
+  && charge2.category === tax.slug && charge2.subcategory === tax.subcategories[0]!.slug, j([charge2.totalMinor, charge2.amountMinor, charge2.taxMinor, charge2.category, charge2.subcategory]));
+
+// ───────────────────────────────────────────────────────────────────────────────
+step("11. Cancelling a part-paid purchase");
+const owedBefore = fpLine(await position(), "owe", "owe:expenses");
+const backBefore = owedBack(await position());
+const spentBefore = await spent();
+let d = await get(partPaid);
+check("Desks: 2,100.00, 1,000.00 paid on a voucher, 1,100.00 left, payable", !d.paidOn && d.partPaid?.paidMinor === 100_000 && d.partPaid.leftMinor === 110_000
+  && (await pv.payableExpenses(org, { currency: "AED" } as never)).some((x) => x.id === partPaid), j(d.partPaid));
+d = await cancel(partPaid, D2, "Vendor stopped making them");
+check("cancelled: the vendor owes back the 1,000.00 that was paid — not the whole 2,100.00", d.cancellation?.status === "refund_pending" && d.cancellation.refundableMinor === 100_000 && d.cancellation.leftMinor === 100_000
+  && d.cancellation.unpaidMinor === 110_000, j(d.cancellation));
+check("the unpaid rest is settled by the cancellation: no longer part paid, no longer payable", d.paidOn === D2 && !d.partPaid && d.status === "approved"
+  && !(await pv.payableExpenses(org, { currency: "AED" } as never)).some((x) => x.id === partPaid), j([d.paidOn, d.partPaid]));
+const deskReversal = await get(d.cancellation!.reversal!.id);
+check("its reversal takes the whole 2,100.00 out of spending", deskReversal.totalMinor === -210_000 && spentBefore.total - (await spent()).total === 210_000, j([deskReversal.totalMinor]));
+const p1 = await position();
+check("Financial position: 1,100.00 less owed to vendors, 1,000.00 more owed back by them", owedBefore - fpLine(p1, "owe", "owe:expenses") === 110_000 && owedBack(p1) - backBefore === 100_000, j([owedBefore, fpLine(p1, "owe", "owe:expenses"), backBefore, owedBack(p1)]));
+check("its payment voucher is not voided while it is cancelled", (await refused(pv.voidVoucher(org, d.voucherPayments![0]!.voucherId, { reason: "by mistake" }, String(boss)), /cancelled purchase/)) === "");
+check("no refund before the day it was cancelled", (await refused(refund(partPaid, 1_000, { receivedOn: D5 }), /was cancelled on/)) === "");
+check("never more back than was paid", (await refused(refund(partPaid, 100_001), /is more than that/)) === "");
+const deskRefund = await refund(partPaid, 100_000);
+d = await get(partPaid);
+check("1,000.00 back: refunded in full", d.cancellation?.status === "fully_refunded" && d.cancellation.leftMinor === 0, j(d.cancellation));
+await rv.voidRefundVoucher(org, deskRefund.id, { reason: "Recorded on the wrong purchase" }, String(boss));
+d = await rv.undoCancellation(org, partPaid);
+check("undone: part paid again — 1,000.00 paid, 1,100.00 left, payable, its reversal gone", !d.cancellation && !d.paidOn && d.partPaid?.paidMinor === 100_000 && d.partPaid.leftMinor === 110_000
+  && (await pv.payableExpenses(org, { currency: "AED" } as never)).some((x) => x.id === partPaid) && !(await Expense.exists({ organizationId: ORG, expenseNumber: "EXP-00003-C" })), j([d.paidOn, d.partPaid]));
+check("…and spending and what is owed are what they were", j(await spent()) === j(spentBefore) && fpLine(await position(), "owe", "owe:expenses") === owedBefore && owedBack(await position()) === backBefore);
+check("one with nothing paid is still voided, not cancelled", (await refused(cancel(unpaid), /not paid — void it/)) === "");
+
+// ───────────────────────────────────────────────────────────────────────────────
+step("12. What HRMS is told about a purchase request");
+const hrms = await import("../modules/procurement/hrms-purchase-state");
+const asRequest = async (id: string, more: Record<string, unknown> = {}) =>
+  hrms.purchaseStateOf({ ...(await Expense.findById(id).lean<any>()), source: { kind: "hrms_procurement", hrmsOrgId: "H1", requestId: "R1", round: 2 }, ...more });
+check("an expense typed in finance says nothing to HRMS", hrms.purchaseStateOf(await Expense.findById(equipment).lean<any>()) === null && (await hrms.syncPurchaseStateToHrms(org, equipment)) === "skipped");
+let told = await asRequest(unpaid);
+check("an approved request, untouched: not cancelled", told?.hrmsOrgId === "H1" && told.requestId === "R1" && told.state.cancelled === false && told.state.refundStatus === "none" && told.state.round === 2, j(told));
+told = await asRequest(unpaid, { status: "voided" });
+check("voided before it was paid: cancelled, nothing to come back", told?.state.cancelled === true && told.state.refundStatus === "none" && /Voided in finance/.test(told.state.reason), j(told));
+told = await asRequest(equipment);
+check("cancelled after payment, all of it back: cancelled, refunded, with finance's reason and day", told?.state.cancelled === true && told.state.refundStatus === "fully_refunded"
+  && told.state.reason === "Vendor could not deliver" && told.state.cancelledOn === D2 && told.state.expenseNumber === "EXP-00001", j(told));
+told = await asRequest(monitors);
+check("closed with what the vendor kept: closed with deduction", told?.state.cancelled === true && told.state.refundStatus === "closed_with_deduction", j(told));
+if (!process.env.HRMS_API_URL) {
+  const req = await expense("Projector", 100_000, { source: { kind: "hrms_procurement", key: "hrms:H1:R9:0", hrmsOrgId: "H1", requestId: "R9", round: 0 } });
+  check("with HRMS out of reach, finance's own work goes on: the notice fails quietly", (await hrms.syncPurchaseStateToHrms(org, req)) === "failed" && (await ex.voidExpense(org, req)).status === "voided");
+}
 
 await mongoose.disconnect();
 console.log(`\n${failures ? "\x1b[31m" : "\x1b[32m"}${checks - failures}/${checks} checks passed\x1b[0m`);

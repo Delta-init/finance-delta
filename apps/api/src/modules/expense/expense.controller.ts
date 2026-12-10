@@ -101,6 +101,15 @@ export const undoCancellation = asyncHandler(async (req, res) => {
   const { undoCancellation: undo } = await import("../refund-voucher/refund-voucher.service");
   ok(res, await undo(org(req), req.params.id!));
 });
+/** Closed with what the vendor kept, and that taken back (2026-12-10). */
+export const closeWithDeduction = asyncHandler(async (req, res) => {
+  const { closeWithDeduction: close } = await import("../refund-voucher/refund-voucher.service");
+  ok(res, await close(org(req), req.params.id!, req.body, req.auth!.userId));
+});
+export const reopenRefund = asyncHandler(async (req, res) => {
+  const { reopenRefund: reopen } = await import("../refund-voucher/refund-voucher.service");
+  ok(res, await reopen(org(req), req.params.id!));
+});
 
 export const markPaid = asyncHandler(async (req, res) => {
   ok(res, await svc.markExpensePaid(org(req), req.params.id!, req.body, { reference: true }));

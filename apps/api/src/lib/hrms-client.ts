@@ -660,6 +660,23 @@ export const hrmsClient = {
     ).data;
   },
 
+  /**
+   * How an approved request stands in finance now (2026-12-10): cancelled (its expense voided, or its purchase
+   * cancelled after payment) or not, why, and how far the refund has come. The whole state each time.
+   */
+  async procurementFinanceState(
+    organizationId: string,
+    id: string,
+    state: { cancelled: boolean; reason: string; cancelledOn: string; expenseNumber: string; refundStatus: string; round: number },
+  ) {
+    return (
+      await request<HrmsProcurementRequest>("POST", `/procurement/requests/${id}/finance-state`, {
+        query: { organizationId },
+        body: { organizationId, ...state },
+      })
+    ).data;
+  },
+
   // ── Salary advances ────────────────────────────────────────────────────────
 
   /** Advances HR has approved and set the recovery for, waiting on finance. */

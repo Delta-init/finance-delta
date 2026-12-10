@@ -38,7 +38,7 @@ import {
   ClipboardCheck,
   Coins,
   UserPlus,
-  type LucideIcon, MailCheck, Clock, FileCheck2
+  type LucideIcon, MailCheck, Clock, FileCheck2, ScrollText
 } from "lucide-react";
 import { hasPermission, type ApprovalType, type Permission } from "@delta/shared";
 import { useApprovalSummary } from "@/features/approvals/api";
@@ -236,6 +236,8 @@ const NAV: NavGroup[] = [
       { href: "/admin/tags", label: "Tags", icon: Tags, enabled: true, permission: "tag:read" },
       // Every email finance tried to send, and whether it went (admins and accountants).
       { href: "/email-log", label: "Email Log", icon: MailCheck, enabled: true, permission: "ledger:write" },
+      // Every change made in finance, who made it and when (2026-12-10).
+      { href: "/activity-log", label: "Logs", icon: ScrollText, enabled: true, permission: "activity_log:read" },
       { href: "/settings", label: "Settings", icon: Settings, enabled: true, permission: "organization:read" },
       { href: "/platform", label: "All Organizations", icon: Building2, enabled: true, superAdminOnly: true },
     ],

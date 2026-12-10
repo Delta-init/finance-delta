@@ -145,6 +145,9 @@ export const PERMISSIONS = [
   "payroll:write",
   "payroll:approve",
   "payroll:pay",
+
+  /** The Logs page (2026-12-10): who changed what, and when. Administrators have it; anyone else is given it. */
+  "activity_log:read",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];

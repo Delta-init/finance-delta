@@ -68,6 +68,8 @@ const OPEN_BILL = { status: { $in: ["approved", "partially_paid", "overdue"] }, 
  * every other unpaid expense were missing). A bill's own expense is its bill, already counted.
  */
 const UNPAID_EXPENSE = { status: "approved", paidOn: null, "source.kind": { $ne: "bill" } };
+/** What an unpaid expense still owes: its total less what payment vouchers have paid on it so far (2026-12-10). */
+const EXPENSE_LEFT = { $subtract: ["$totalMinor", { $ifNull: ["$paidMinor", 0] }] };
 
 function revenueMatch(orgId: string, from: Date, to: Date) {
   return { organizationId: oid(orgId), issueDate: { $gte: from, $lt: to }, status: { $nin: ["draft", "void"] } };
@@ -194,10 +196,12 @@ export async function getDashboardStats(orgId: string, currency = "AED"): Promis
   const notOwn = { currency: { $nin: [base, base.toLowerCase(), null, ""] } };
   const isOwn = (currency: unknown) => String(currency || base).toUpperCase() === base;
   const other = apart(base);
-  const sum = async (model: any, match: Record<string, unknown>, field: string): Promise<number> =>
-    ((await model.aggregate([{ $match: { ...match, ...own } }, { $group: { _id: null, total: { $sum: `$${field}` } } }]))[0]?.total as number) ?? 0;
-  const leftOut = async (model: any, match: Record<string, unknown>, field: string, what: string): Promise<void> => {
-    const rows = await model.aggregate([{ $match: { ...match, ...notOwn } }, { $group: { _id: "$currency", total: { $sum: `$${field}` }, count: { $sum: 1 } } }]);
+  // `field`: a field's name, or an expression to add up.
+  const amountOf = (field: string | Record<string, unknown>) => (typeof field === "string" ? `$${field}` : field);
+  const sum = async (model: any, match: Record<string, unknown>, field: string | Record<string, unknown>): Promise<number> =>
+    ((await model.aggregate([{ $match: { ...match, ...own } }, { $group: { _id: null, total: { $sum: amountOf(field) } } }]))[0]?.total as number) ?? 0;
+  const leftOut = async (model: any, match: Record<string, unknown>, field: string | Record<string, unknown>, what: string): Promise<void> => {
+    const rows = await model.aggregate([{ $match: { ...match, ...notOwn } }, { $group: { _id: "$currency", total: { $sum: amountOf(field) }, count: { $sum: 1 } } }]);
     for (const r of rows as { _id: unknown; total?: number; count?: number }[]) other.own(r._id, r.total ?? 0, what, r.count ?? 1);
   };
 
@@ -214,7 +218,7 @@ export async function getDashboardStats(orgId: string, currency = "AED"): Promis
     sum(Invoice, revenueMatch(orgId, mtd.from, mtd.to), "subtotalMinor"),
     sum(Invoice, revenueMatch(orgId, lm.from, lm.to), "subtotalMinor"),
     sum(Bill, { organizationId: oid(orgId), ...OPEN_BILL }, "balanceMinor"),
-    sum(Expense, { organizationId: oid(orgId), ...UNPAID_EXPENSE }, "totalMinor"),
+    sum(Expense, { organizationId: oid(orgId), ...UNPAID_EXPENSE }, EXPENSE_LEFT),
     sum(Bill, billCostMatch(orgId, mtd.from, mtd.to), "subtotalMinor"),
     sum(Expense, expenseCostMatch(orgId, mtd.from, mtd.to, pnl), "totalMinor"),
     sum(Bill, billCostMatch(orgId, lm.from, lm.to), "subtotalMinor"),
@@ -245,7 +249,7 @@ export async function getDashboardStats(orgId: string, currency = "AED"): Promis
     leftOut(Expense, expenseCostMatch(orgId, mtd.from, mtd.to, pnl), "totalMinor", "Expenses this month"),
     leftOut(Invoice, { organizationId: oid(orgId), ...OPEN_INVOICE }, "balanceMinor", "Receivables"),
     leftOut(Bill, { organizationId: oid(orgId), ...OPEN_BILL }, "balanceMinor", "Payables"),
-    leftOut(Expense, { organizationId: oid(orgId), ...UNPAID_EXPENSE }, "totalMinor", "Payables"),
+    leftOut(Expense, { organizationId: oid(orgId), ...UNPAID_EXPENSE }, EXPENSE_LEFT, "Payables"),
   ]);
 
   // Cash flow by month (last 6 months)
@@ -405,7 +409,7 @@ export async function getDashboardBreakdown(orgId: string, q: BreakdownQuery): P
       const [bills, expenses] = await Promise.all([
         Bill.find({ organizationId: oid(orgId), ...OPEN_BILL }).select("billNumber vendorName billDate dueDate categoryName subcategoryName balanceMinor currency").lean<any[]>(),
         Expense.find({ organizationId: oid(orgId), ...UNPAID_EXPENSE })
-          .select("expenseNumber description expenseDate dueDate categoryName subcategoryName submittedByName totalMinor currency").lean<any[]>(),
+          .select("expenseNumber description expenseDate dueDate categoryName subcategoryName submittedByName totalMinor paidMinor currency").lean<any[]>(),
       ]);
       const due = (d: Date | undefined) => !d ? "No due date" : daysLate(d, today) > 0 ? "Overdue" : "Not due yet";
       for (const b of bills) {
@@ -419,8 +423,8 @@ export async function getDashboardBreakdown(orgId: string, q: BreakdownQuery): P
       for (const e of expenses) {
         records.push({
           id: String(e._id), date: dateOnly(e.expenseDate), number: e.expenseNumber, title: categoryLabel(e.categoryName, e.subcategoryName) || "Expense",
-          detail: [e.description, e.dueDate ? `due ${dateOnly(e.dueDate)}` : ""].filter(Boolean).join(" · "),
-          amountMinor: e.totalMinor ?? 0, currency: e.currency ?? "AED", href: `/expenses/${e._id}`,
+          detail: [e.description, e.dueDate ? `due ${dateOnly(e.dueDate)}` : "", e.paidMinor ? "part paid" : ""].filter(Boolean).join(" · "),
+          amountMinor: (e.totalMinor ?? 0) - (e.paidMinor ?? 0), currency: e.currency ?? "AED", href: `/expenses/${e._id}`,
           groups: { type: "Unpaid expenses", who: e.submittedByName || "—", category: e.categoryName || "—", due: due(e.dueDate) },
         });
       }

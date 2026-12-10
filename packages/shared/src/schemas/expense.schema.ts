@@ -214,6 +214,18 @@ export const expenseBankLineSchema = z.object({
 });
 export type ExpenseBankLine = z.infer<typeof expenseBankLineSchema>;
 
+/** One payment voucher's payment on an expense (2026-12-10), as the expense shows it. */
+export const expenseVoucherPaymentSchema = z.object({
+  voucherId: z.string(),
+  voucherNumber: z.string(),
+  amountMinor: z.number(),
+  paidOn: z.string(),
+  paymentMethod: z.string().optional(),
+  accountName: z.string().optional(),
+  reference: z.string().optional(),
+});
+export type ExpenseVoucherPayment = z.infer<typeof expenseVoucherPaymentSchema>;
+
 export const expenseSchema = z.object({
   id: z.string(),
   expenseNumber: z.string(),
@@ -257,6 +269,13 @@ export const expenseSchema = z.object({
   paidOn: z.string().optional(),
   /** Derived on read, never stored — see expensePaymentStatusSchema. */
   paymentStatus: expensePaymentStatusSchema,
+  /**
+   * Paid in part on payment vouchers (2026-12-10): what has gone so far and what is left. Absent once it is paid in
+   * full (`paidOn` is set then) and on one no voucher has paid on.
+   */
+  partPaid: z.object({ paidMinor: z.number(), leftMinor: z.number() }).optional(),
+  /** Each payment voucher that paid on it, oldest first. */
+  voucherPayments: z.array(expenseVoucherPaymentSchema).optional(),
   approvedById: z.string().optional(),
   approvedByName: z.string().optional(),
   approvedAt: z.string().optional(),

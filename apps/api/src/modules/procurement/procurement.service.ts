@@ -97,7 +97,7 @@ export interface ProcurementHistoryRow extends HrmsProcurementRecord {
   hrmsOrgId: string;
   /** The expense finance recorded when it approved it — any round of it. */
   /** awaitingPayment: approved here, not paid yet (a draft, 2026-10-26); paidOn: the day it was. */
-  expense: { id: string; expenseNumber: string; status: string; totalMinor: number | null; awaitingPayment: boolean; paidOn: string | null } | null;
+  expense: { id: string; expenseNumber: string; status: string; totalMinor: number | null; awaitingPayment: boolean; paidOn: string | null; /** Paid so far on payment vouchers, when not yet in full (2026-12-10). */ paidMinor: number } | null;
 }
 
 /**
@@ -121,7 +121,7 @@ export async function listHistory(orgId: string, status: HrmsProcurementHistoryS
     ? await Expense.find({
         organizationId: new Types.ObjectId(orgId),
         "source.key": { $in: rows.flatMap((r) => Array.from({ length: (r.resubmitCount ?? 0) + 1 }, (_, i) => `hrms:${r.hrmsOrgId}:${r._id}:${i}`)) },
-      }).select("expenseNumber status source totalMinor paidOn createdAt").sort({ createdAt: 1 }).lean()
+      }).select("expenseNumber status source totalMinor paidOn paidMinor createdAt").sort({ createdAt: 1 }).lean()
     : [];
   const madeFor = new Map<string, (typeof made)[number]>();
   for (const e of made) madeFor.set(String(e.source?.key).split(":").slice(0, 3).join(":"), e);
@@ -133,6 +133,7 @@ export async function listHistory(orgId: string, status: HrmsProcurementHistoryS
         expense: e ? {
           id: String(e._id), expenseNumber: String(e.expenseNumber), status: String(e.status), totalMinor: typeof e.totalMinor === "number" ? e.totalMinor : null,
           awaitingPayment: e.status === "draft", paidOn: e.paidOn ? new Date(e.paidOn).toISOString().slice(0, 10) : null,
+          paidMinor: Number((e as { paidMinor?: number }).paidMinor) || 0,
         } : null,
       };
     })

@@ -3,20 +3,22 @@
 import Link from "next/link";
 import type { Expense, ExpenseBankLine } from "@delta/shared";
 import { formatMoney, paymentMethodLabel } from "@delta/shared";
-import { ArrowUpRight, Landmark, Wallet } from "lucide-react";
+import { ArrowUpRight, Landmark, Stamp, Wallet } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { usePayrollBreakdown, type PayrollBreakdown } from "./PayrollBreakdown";
 
 /**
  * Where an expense's money went (the user, 2026-11-05: "show the payment record and the linked bank payment here,
  * with a link"): for one a payroll payment posted, that payment — run, account, who recorded it, HRMS — with a link to
- * it on its run; and for every paid one, its line in Banking with a link to it in its account.
+ * it on its run; and for every paid one, its line in Banking with a link to it in its account. One paid on payment
+ * vouchers (2026-12-10) lists them — each payment, and what is still owed while it is paid only in part.
  */
 export function ExpensePaymentCard({ expense, canPayroll, canBanking }: { expense: Expense; canPayroll: boolean; canBanking: boolean }) {
   const isPayroll = Boolean(expense.payroll);
   const { data: payment } = usePayrollBreakdown(expense.id, isPayroll && canPayroll);
   const lines = expense.bankLines ?? [];
-  if (!isPayroll && !lines.length && !expense.paidOn) return null;
+  const vouchers = expense.voucherPayments ?? [];
+  if (!isPayroll && !lines.length && !expense.paidOn && !vouchers.length) return null;
 
   return (
     <div className="rounded-lg border border-border bg-surface p-5 space-y-4">
@@ -36,8 +38,36 @@ export function ExpensePaymentCard({ expense, canPayroll, canBanking }: { expens
         )
       )}
 
+      {vouchers.length > 0 && (
+        <div className="space-y-2">
+          <p className="flex items-center gap-1.5 text-xs text-foreground-muted"><Stamp className="h-3.5 w-3.5" /> Payment vouchers</p>
+          <div className="divide-y divide-border rounded-lg border border-border">
+            {vouchers.map((p) => (
+              <div key={p.voucherId} className="flex flex-wrap items-center gap-3 px-3 py-2.5 text-sm">
+                <div className="min-w-0 flex-1">
+                  <Link href={`/payment-vouchers/${p.voucherId}`} className="font-medium text-primary hover:underline">{p.voucherNumber}</Link>
+                  <p className="text-xs text-foreground-muted break-words">
+                    {[p.paidOn, paymentMethodLabel(p.paymentMethod), p.accountName, p.reference && `ref ${p.reference}`].filter(Boolean).join(" · ")}
+                  </p>
+                </div>
+                <span className="shrink-0 font-semibold tabular-nums">{formatMoney(p.amountMinor, expense.currency)}</span>
+              </div>
+            ))}
+          </div>
+          {expense.partPaid && (
+            <p className="text-xs text-foreground-muted">
+              {formatMoney(expense.partPaid.paidMinor, expense.currency)} of {formatMoney(expense.totalMinor, expense.currency)} paid —{" "}
+              <span className="font-medium text-foreground">{formatMoney(expense.partPaid.leftMinor, expense.currency)} still owed</span>.
+            </p>
+          )}
+        </div>
+      )}
+
       <div className="space-y-2">
         <p className="flex items-center gap-1.5 text-xs text-foreground-muted"><Landmark className="h-3.5 w-3.5" /> In Banking</p>
+        {vouchers.length > 0 && lines.length > 0 && (
+          <p className="text-xs text-foreground-muted">A voucher's line is its whole payment — it may cover other expenses too.</p>
+        )}
         {lines.length ? (
           <div className="divide-y divide-border rounded-lg border border-border">
             {lines.map((l) => <BankLineRow key={l.id} line={l} canBanking={canBanking} />)}

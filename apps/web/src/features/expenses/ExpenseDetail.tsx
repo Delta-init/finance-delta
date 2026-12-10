@@ -8,7 +8,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import {
   ArrowLeft, CheckCircle, XCircle, Ban, Send, RefreshCw, MapPin, User,
-  Repeat, Pause, Play, CircleStop, Pencil, BadgeCheck, Undo2, Trash2, Filter,
+  Repeat, Pause, Play, CircleStop, Pencil, BadgeCheck, Undo2, Trash2, Filter, Stamp,
 } from "lucide-react";
 import { formatMoney, referenceNeeded } from "@delta/shared";
 import {
@@ -156,6 +156,11 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
 
   // An approved purchase request waits for its payment, not for an approver (2026-10-26).
   const awaitingPayment = expense.awaitingPayment === true;
+  // Paid on payment vouchers (2026-12-10), in part or in full: the rest goes on a voucher too, and undoing a payment
+  // is voiding its voucher — Mark paid and Mark unpaid are refused by the server, so they are not offered.
+  const onVoucher = (expense.voucherPayments?.length ?? 0) > 0;
+  // What a voucher may pay: an approved expense or a purchase waiting for its payment — not a payroll payment's.
+  const voucherable = !expense.payroll && !expense.paidOn && (expense.status === "approved" || awaitingPayment);
   const canSubmit = (expense.status === "draft" || expense.status === "rejected") && !awaitingPayment;
   // A claimant may edit until it goes to an approver; after that the amount
   // has been agreed against what was attached at the time. Somebody with the
@@ -205,6 +210,7 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
                 {EXPENSE_PAYMENT_STATUS_LABELS[expense.paymentStatus] ?? expense.paymentStatus}
               </Badge>
             )}
+            {expense.partPaid && <Badge tone="primary">Part paid · {formatMoney(expense.partPaid.leftMinor, expense.currency)} left</Badge>}
             {expense.isRecurring && (
               <Badge tone="primary">
                 <RefreshCw className="h-3 w-3 mr-1" /> Recurring
@@ -293,7 +299,13 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
           {/* Voided and rejected claims are decided against, so there is
               nothing to settle and the server refuses it anyway. */}
           {canMarkPaid && (
-            expense.paidOn ? (
+            onVoucher ? (
+              voucherable && (
+                <Link href={`/payment-vouchers/new?expenses=${id}`}>
+                  <Button size="sm"><Stamp className="h-4 w-4" /> Pay the rest</Button>
+                </Link>
+              )
+            ) : expense.paidOn ? (
               <Button
                 variant="outline"
                 size="sm"
@@ -303,9 +315,19 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
                 <Undo2 className="h-4 w-4" /> Mark unpaid
               </Button>
             ) : (
-              <Button size="sm" onClick={openPay}>
-                <BadgeCheck className="h-4 w-4" /> {awaitingPayment ? "Record payment" : "Mark as paid"}
-              </Button>
+              <>
+                {/* Together with other expenses in one payment, or in part (2026-12-10). */}
+                {voucherable && (
+                  <Link href={`/payment-vouchers/new?expenses=${id}`}>
+                    <Button variant="outline" size="sm" title="Pay it together with other expenses in one payment, or pay part of it">
+                      <Stamp className="h-4 w-4" /> Pay on a voucher
+                    </Button>
+                  </Link>
+                )}
+                <Button size="sm" onClick={openPay}>
+                  <BadgeCheck className="h-4 w-4" /> {awaitingPayment ? "Record payment" : "Mark as paid"}
+                </Button>
+              </>
             )
           )}
         </div>
@@ -317,6 +339,27 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
           <p className="mt-0.5 text-foreground-muted">
             Approved on the Procurement page{expense.approvedByName ? ` by ${expense.approvedByName}` : ""}. It counts nowhere yet — not in expenses,
             payables or the budget. When it is paid, press Record payment and attach the receipt.
+          </p>
+        </div>
+      )}
+
+      {/* Paid on payment vouchers (2026-12-10): what is still owed, or which voucher to void to undo it. */}
+      {onVoucher && (
+        <div className="rounded-lg border border-primary/30 bg-primary/5 p-4 text-sm">
+          <p className="font-medium">
+            {expense.partPaid
+              ? `Part paid — ${formatMoney(expense.partPaid.leftMinor, expense.currency)} of ${formatMoney(expense.totalMinor, expense.currency)} still owed`
+              : "Paid on a payment voucher"}
+          </p>
+          <p className="mt-0.5 text-foreground-muted">
+            {expense.partPaid ? `${formatMoney(expense.partPaid.paidMinor, expense.currency)} paid on ` : "On "}
+            {(expense.voucherPayments ?? []).map((p, i) => (
+              <span key={p.voucherId}>
+                {i > 0 && ", "}
+                <Link href={`/payment-vouchers/${p.voucherId}`} className="font-medium text-primary hover:underline">{p.voucherNumber}</Link>
+              </span>
+            ))}
+            {expense.partPaid ? ". The rest is paid on another voucher." : ". To undo the payment, void the voucher."}
           </p>
         </div>
       )}

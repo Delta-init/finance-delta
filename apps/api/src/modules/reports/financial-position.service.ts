@@ -372,7 +372,7 @@ async function obligationData(orgId: string) {
     CrmCommissionPayout.find({ organizationId: oid(orgId), state: { $in: ["approved", "paid"] } }).select("crmName month personName currency amountMinor state paidOn payrollRunId expenseId").lean<any[]>(),
     CsCommissionPayout.find({ organizationId: oid(orgId), state: { $in: ["approved", "paid"] } }).select("kind lastMonth personName currency amountMinor state paidOn payrollRunId expenseId").lean<any[]>(),
     CommissionRecord.find({ organizationId: oid(orgId), status: { $in: ["earned", "paid"] } }).select("salespersonName invoiceNumber commissionMinor status calculatedAt paidAt payrollRunId paidExpenseId").lean<any[]>(),
-    Expense.find({ organizationId: oid(orgId), status: { $in: ["approved", "submitted"] }, "source.kind": { $nin: ["bill", "payroll"] } }).select("expenseNumber category subcategoryName description expenseDate dueDate paidOn totalMinor currency status").lean<any[]>(),
+    Expense.find({ organizationId: oid(orgId), status: { $in: ["approved", "submitted"] }, "source.kind": { $nin: ["bill", "payroll"] } }).select("expenseNumber category subcategoryName description expenseDate dueDate paidOn totalMinor currency status voucherPayments.amountMinor voucherPayments.paidOn").lean<any[]>(),
     Loan.find({ organizationId: oid(orgId), type: "taken" }).lean<any[]>(),
     LoanRepayment.find({ organizationId: oid(orgId) }).lean<any[]>(),
   ]);
@@ -451,8 +451,12 @@ function obligationsOf(data: OblData, base: string, asOf: string, extra: { reimb
   for (const e of data.expenses) {
     if (commissionExpenses.has(String(e._id)) || new Date(e.expenseDate).getTime() > cut) continue;
     if (e.paidOn && new Date(e.paidOn).getTime() <= cut) continue;
-    const amount = Number(e.totalMinor) || 0;
-    push({ id: String(e._id), date: day(e.expenseDate), number: e.expenseNumber ?? "", title: e.description ?? "", detail: [e.subcategoryName, e.status === "submitted" ? "waiting for approval" : ""].filter(Boolean).join(" · "), line: "expenses", category: e.category ?? "", amountMinor: amount, currency: cur(e.currency), href: `/expenses/${e._id}`, kind: "expense", originalMinor: amount, settledMinor: 0, creditMinor: 0, status: "Not paid" }, e.dueDate ?? e.expenseDate);
+    const original = Number(e.totalMinor) || 0;
+    // What payment vouchers had paid on it by then (2026-12-10) is settled; the rest is still owed.
+    const settled = Math.min(original, (e.voucherPayments ?? []).filter((v: any) => new Date(v.paidOn).getTime() <= cut).reduce((n: number, v: any) => n + (Number(v.amountMinor) || 0), 0));
+    const amount = original - settled;
+    if (amount <= 0) continue;
+    push({ id: String(e._id), date: day(e.expenseDate), number: e.expenseNumber ?? "", title: e.description ?? "", detail: [e.subcategoryName, e.status === "submitted" ? "waiting for approval" : ""].filter(Boolean).join(" · "), line: "expenses", category: e.category ?? "", amountMinor: amount, currency: cur(e.currency), href: `/expenses/${e._id}`, kind: "expense", originalMinor: original, settledMinor: settled, creditMinor: 0, status: settled ? "Part paid" : "Not paid" }, e.dueDate ?? e.expenseDate);
   }
   for (const r of extra.reimbursements) rows.push(r);
   for (const ln of data.loans) {

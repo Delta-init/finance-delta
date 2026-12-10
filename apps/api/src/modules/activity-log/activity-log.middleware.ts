@@ -6,7 +6,7 @@ import { ActivityLog } from "./activity-log.model";
 
 /** The record's own number or name in an answer, by the first of these it carries. */
 const REF_KEYS = [
-  "invoiceNumber", "taxInvoiceNumber", "receiptNumber", "billNumber", "expenseNumber", "quotationNumber", "orderNumber",
+  "invoiceNumber", "taxInvoiceNumber", "receiptNumber", "billNumber", "expenseNumber", "voucherNumber", "quotationNumber", "orderNumber",
   "creditNoteNumber", "poNumber", "requestNumber", "number", "code",
 ] as const;
 const ABOUT_KEYS = ["customerName", "vendorName", "employeeName", "studentName", "payeeName", "name", "title", "email"] as const;

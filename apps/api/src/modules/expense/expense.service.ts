@@ -15,6 +15,7 @@ import type {
   ExpenseAttachmentInput,
   UploadedExpenseFile,
   ExpenseBankLine,
+  ExpenseVoucherPayment,
 } from "@delta/shared";
 import { EXPENSE_CATEGORY_LABELS, NO_SUBCATEGORY, computeExpenseTax, lateEntryCutoff, resolveCategoryName } from "@delta/shared";
 import { throughDay } from "../../lib/day-range";
@@ -182,8 +183,87 @@ function toDTO(doc: ExpenseDoc): ExpenseDTO {
     notes: (doc.notes as string) ?? "",
     ...sourceView(doc),
     awaitingPayment: awaitingPayment(doc),
+    ...voucherView(doc),
     createdAt: doc.createdAt.toISOString(),
   };
+}
+
+/* ── Paid on payment vouchers (2026-12-10) ─────────────────────────────────────────────────────────────────────── */
+
+/*
+ * A payment voucher (payment-voucher.service.ts) pays one or more expenses with one line in Banking, each in full or
+ * in part. What it paid on an expense is kept on the expense (`voucherPayments`, summed in `paidMinor`); the expense
+ * is paid — `paidOn` set — only once nothing is left, so everything that asks "is it paid" reads what it always did.
+ * Such an expense is the voucher's to pay and unpay: it has no line of its own, and is not marked paid, unpaid,
+ * voided, deleted or given another amount while a voucher stands on it — the voucher is voided first.
+ */
+interface VoucherEntry {
+  voucherId: unknown; voucherNumber: string; amountMinor: number; paidOn: Date; paymentMethod?: string;
+  bankAccountId?: unknown; accountName?: string; bankTransactionId?: unknown; reference?: string;
+}
+const voucherEntries = (doc: unknown): VoucherEntry[] => ((doc as { voucherPayments?: VoucherEntry[] | null }).voucherPayments ?? []) as VoucherEntry[];
+/** Whether a payment voucher has paid on it. */
+export const onVoucher = (doc: unknown): boolean => voucherEntries(doc).length > 0;
+
+/** What a voucher-paid expense shows: each voucher's payment, and — until it is paid in full — what has gone and what is left. */
+function voucherView(doc: unknown): { partPaid?: ExpenseDTO["partPaid"]; voucherPayments?: ExpenseVoucherPayment[] } {
+  const entries = voucherEntries(doc);
+  if (!entries.length) return {};
+  const d = doc as { totalMinor?: number; paidOn?: Date | null };
+  const paid = entries.reduce((n, v) => n + (Number(v.amountMinor) || 0), 0);
+  const left = Math.max(0, (Number(d.totalMinor) || 0) - paid);
+  return {
+    ...(!d.paidOn ? { partPaid: { paidMinor: paid, leftMinor: left } } : {}),
+    voucherPayments: [...entries]
+      .sort((a, b) => new Date(a.paidOn).getTime() - new Date(b.paidOn).getTime())
+      .map((v) => ({
+        voucherId: String(v.voucherId), voucherNumber: v.voucherNumber, amountMinor: Number(v.amountMinor) || 0, paidOn: dateOnly(new Date(v.paidOn)),
+        ...(v.paymentMethod ? { paymentMethod: v.paymentMethod } : {}), ...(v.accountName ? { accountName: v.accountName } : {}),
+        ...(v.reference ? { reference: v.reference } : {}),
+      })),
+  };
+}
+
+/** Refused while a payment voucher stands on it: what it paid is the voucher's, undone by voiding the voucher. */
+function refuseVoucherPaid(doc: unknown, what: string): void {
+  const entries = voucherEntries(doc);
+  if (!entries.length) return;
+  const numbers = [...new Set(entries.map((v) => v.voucherNumber))];
+  const d = doc as { expenseNumber?: string; paidOn?: Date | null };
+  const rest = what === "marked paid" && !d.paidOn ? "Pay the rest on a payment voucher, or void" : "Void";
+  throw new AppError(
+    "CONFLICT",
+    `${d.expenseNumber ?? "This expense"} has a payment on voucher ${numbers.join(", ")} — it can't be ${what} here. ${rest} ${numbers.length === 1 ? "that voucher" : "those vouchers"} first.`,
+  );
+}
+
+/**
+ * Brings an expense into line with the vouchers that paid on it — after one is made or voided. Paid in full: it is
+ * paid on the day of the payment that completed it, by that voucher's method, from its account, and that voucher's
+ * line in Banking is its line (so reconciling the line gives it its statement date). Otherwise it is not paid: no day,
+ * no line. `backToWaiting`: an approved purchase with nothing paid on it any more waits for its payment again.
+ */
+export async function settleFromVouchers(orgId: string, id: unknown, opts: { backToWaiting?: boolean } = {}): Promise<void> {
+  const doc = await Expense.findOne({ _id: id, organizationId: orgId }).lean<any>();
+  if (!doc) return;
+  const entries = voucherEntries(doc);
+  const paid = entries.reduce((n, v) => n + (Number(v.amountMinor) || 0), 0);
+  const set: Record<string, unknown> = { paidMinor: paid };
+  if (entries.length && paid >= (Number(doc.totalMinor) || 0)) {
+    const last = entries.reduce((a, b) => (new Date(b.paidOn).getTime() >= new Date(a.paidOn).getTime() ? b : a));
+    Object.assign(set, {
+      paidOn: last.paidOn, paymentMethod: last.paymentMethod || doc.paymentMethod, paymentAccount: last.accountName ?? "",
+      bankAccountId: last.bankAccountId ?? null, bankTransactionId: last.bankTransactionId ?? null, bankNote: "",
+      ...(last.reference ? { reference: last.reference } : {}),
+      // Another line than the one it had has not been on a statement yet.
+      ...(String(doc.bankTransactionId ?? "") !== String(last.bankTransactionId ?? "") ? { statementDate: null } : {}),
+    });
+    await Expense.updateOne({ _id: doc._id }, { $set: set });
+    return;
+  }
+  Object.assign(set, { bankTransactionId: null, statementDate: null });
+  if (!entries.length && opts.backToWaiting && isProcurement(doc) && doc.status === "approved") set.status = "draft";
+  await Expense.updateOne({ _id: doc._id }, { $set: set, $unset: { paidOn: "" } });
 }
 
 /** Where it came from, and the bill it is when it is one (2026-10-23). */
@@ -313,6 +393,8 @@ async function expenseListFilter(orgId: string, query: ExpenseQuery, scope: Scop
       and.push({ paidOn: null, dueDate: { $ne: null, $lt: todayStart } });
     else and.push({ paidOn: null, $or: [{ dueDate: null }, { dueDate: { $gte: todayStart } }] });
   }
+  // Paid in part on a payment voucher, the rest still owed (2026-12-10).
+  if (query.partPaid) and.push({ paidOn: null, paidMinor: { $gt: 0 } });
 
   // Applied after the caller's own filters, and not from `query`, so asking
   // for somebody else's expenses narrows the result to nothing instead of
@@ -367,6 +449,9 @@ export async function expenseSummary(orgId: string, query: ExpenseQuery, scope: 
   const unpaid = { $eq: [{ $ifNull: ["$paidOn", null] }, null] };
   const overdue = { $and: [unpaid, { $ne: [{ $ifNull: ["$dueDate", null] }, null] }, { $lt: ["$dueDate", todayStart] }] };
   const sumIf = (cond: unknown, what: unknown) => ({ $sum: { $cond: [cond, what, 0] } });
+  // Part paid on a payment voucher (2026-12-10): what has gone is paid, what is left is unpaid (or overdue).
+  const partPaid = { $cond: [unpaid, { $ifNull: ["$paidMinor", 0] }, 0] };
+  const left = { $subtract: ["$totalMinor", { $ifNull: ["$paidMinor", 0] }] };
   const [all, groups] = await Promise.all([
     Expense.countDocuments(filter),
     Expense.aggregate<{ _id: string | null } & Omit<ExpenseSummaryCurrency, "currency">>([
@@ -376,11 +461,11 @@ export async function expenseSummary(orgId: string, query: ExpenseQuery, scope: 
           _id: "$currency",
           count: { $sum: 1 },
           totalMinor: { $sum: "$totalMinor" },
-          paidMinor: sumIf({ $not: [unpaid] }, "$totalMinor"),
+          paidMinor: { $sum: { $cond: [{ $not: [unpaid] }, "$totalMinor", partPaid] } },
           paidCount: sumIf({ $not: [unpaid] }, 1),
-          unpaidMinor: sumIf({ $and: [unpaid, { $not: [overdue] }] }, "$totalMinor"),
+          unpaidMinor: sumIf({ $and: [unpaid, { $not: [overdue] }] }, left),
           unpaidCount: sumIf({ $and: [unpaid, { $not: [overdue] }] }, 1),
-          overdueMinor: sumIf(overdue, "$totalMinor"),
+          overdueMinor: sumIf(overdue, left),
           overdueCount: sumIf(overdue, 1),
         },
       },
@@ -407,6 +492,8 @@ export async function getExpense(orgId: string, id: string, scope: Scope): Promi
 async function bankLinesOf(orgId: string, doc: { _id: Types.ObjectId; bankTransactionId?: unknown }): Promise<ExpenseBankLine[]> {
   const paid = new Set<string>(), back = new Set<string>();
   if (doc.bankTransactionId) paid.add(String(doc.bankTransactionId));
+  // Each payment voucher's line (2026-12-10) — one paid in parts has more than one.
+  for (const v of voucherEntries(doc)) if (v.bankTransactionId) paid.add(String(v.bankTransactionId));
   const { PayrollRun } = await import("../payroll/payroll-run.model");
   const run = await PayrollRun.findOne({ organizationId: new Types.ObjectId(orgId), "payments.expenseId": doc._id })
     .select("payments.expenseId payments.bankTransactionId payments.reversalTransactionId").lean<any>();
@@ -469,6 +556,8 @@ export async function syncExpenseLine(orgId: string, id: unknown): Promise<void>
   if (!doc) return;
   // A payroll payment's: in the account through the payment's own line, which is the payment's to move (2026-11-05).
   if (await payrollPaymentOf(orgId, doc)) return;
+  // Paid on a payment voucher (2026-12-10): in the account through the voucher's one line, which is the voucher's.
+  if (onVoucher(doc)) return;
   let note = "";
   let want: Parameters<typeof syncDebitLine>[2] = null;
   // Not while it waits for a manager to approve it being entered late.
@@ -633,6 +722,8 @@ export async function updateExpense(
   if (!scope.all && !["draft", "rejected"].includes(doc.status as string)) {
     throw new AppError("CONFLICT", "A submitted expense can't be edited");
   }
+  // Paid on a payment voucher (2026-12-10): how and from where is the voucher's — what the form sends for them is left.
+  if (onVoucher(doc)) input = { ...input, paymentAccount: undefined, paymentMethod: undefined, bankAccountId: undefined, reference: undefined };
 
   const d = doc as unknown as Record<string, unknown>;
 
@@ -739,6 +830,10 @@ export async function updateExpense(
   // A payroll payment's: its money, day and account are the payment's (2026-11-05) — its category and words may change.
   if (doc.isModified(["amountMinor", "taxPct", "taxMinor", "totalMinor", "currency", "expenseDate", "paidOn", "paymentMethod", "bankAccountId"])) {
     await refusePayrollExpense(orgId, doc, "given another amount, date, method or account");
+  }
+  // …and what a voucher paid against stands (2026-12-10): another amount or currency after the voucher is voided.
+  if (onVoucher(doc) && doc.isModified(["amountMinor", "taxPct", "taxMinor", "totalMinor", "currency"])) {
+    refuseVoucherPaid(doc, "given another amount or currency");
   }
   // Its statement date typed while editing (2026-11-07): not on a line a reconciliation dated — that one is its own.
   const typedStatement = (input as { statementDate?: string | null }).statementDate;
@@ -865,6 +960,7 @@ export async function voidExpense(orgId: string, id: string): Promise<ExpenseDTO
   refuseBillExpense(doc);
   if (doc.status === "voided")
     throw new AppError("CONFLICT", "Expense is already voided");
+  refuseVoucherPaid(doc, "voided");
   await refusePayrollExpense(orgId, doc, "voided");
   doc.status = "voided";
   await assertDebitMovable(orgId, (doc as unknown as { bankTransactionId?: unknown }).bankTransactionId);
@@ -893,6 +989,7 @@ export async function deleteExpense(
   const doc = await Expense.findOne({ _id: id, organizationId: orgId });
   if (!doc) throw new AppError("NOT_FOUND", "Expense not found");
   refuseBillExpense(doc);
+  refuseVoucherPaid(doc, "deleted");
   const kind = String((doc as unknown as { source?: { kind?: string } }).source?.kind ?? "");
   if (kind.startsWith("hrms_")) {
     throw new AppError("CONFLICT", `${doc.expenseNumber} came from HRMS, which keeps its number — void it instead.`);
@@ -914,6 +1011,7 @@ export async function deleteExpense(
 export async function removeExpense(orgId: string, id: string): Promise<string> {
   const doc = await Expense.findOne({ _id: id, organizationId: orgId });
   if (!doc) throw new AppError("NOT_FOUND", "Expense not found");
+  refuseVoucherPaid(doc, "deleted");
   // Its line in the bank goes with it — not once a bank statement was reconciled against it.
   const line = (doc as unknown as { bankTransactionId?: unknown }).bankTransactionId;
   await assertDebitMovable(orgId, line);
@@ -958,6 +1056,7 @@ export async function markExpensePaid(
   const status = doc.status as string;
   if (status === "voided") throw new AppError("CONFLICT", "A voided expense cannot be marked paid");
   if (status === "rejected") throw new AppError("CONFLICT", "A rejected expense cannot be marked paid");
+  refuseVoucherPaid(doc, "marked paid");
   if (awaitingPayment(doc)) {
     throw new AppError("CONFLICT", `${doc.expenseNumber} is an approved purchase — record its payment with the receipt`);
   }
@@ -993,6 +1092,7 @@ export async function recordProcurementPayment(
 ): Promise<ExpenseDTO> {
   const doc = await Expense.findOne({ _id: id, organizationId: orgId }).populate("departmentId", "name");
   if (!doc) throw new AppError("NOT_FOUND", "Expense not found");
+  refuseVoucherPaid(doc, "marked paid");
   if (!awaitingPayment(doc)) {
     throw new AppError("CONFLICT", isProcurement(doc) ? `${doc.expenseNumber} is not waiting for payment` : "Only an approved purchase request is paid this way — use Mark paid");
   }
@@ -1039,6 +1139,7 @@ export async function adoptBankLine(
   if (["voided", "rejected"].includes(String(d.status))) throw new AppError("CONFLICT", `A ${d.status} expense can't be matched`);
   if (awaitingPayment(doc)) throw new AppError("CONFLICT", `${d.expenseNumber} is an approved purchase — record its payment with the receipt`);
   await refusePayrollExpense(orgId, doc, "matched");
+  refuseVoucherPaid(doc, "matched to a bank line");
   assertNotWaiting(doc, "matched");
   if (d.bankTransactionId) throw new AppError("CONFLICT", `${d.expenseNumber} is in Banking already (${d.paymentAccount || "its account"}) — match the line to another expense, or change this one`);
   if (String(d.currency ?? "") !== line.currency) throw new AppError("CONFLICT", `${d.expenseNumber} is in ${d.currency}, the line in ${line.currency}`);
@@ -1057,6 +1158,7 @@ export async function markExpenseUnpaid(orgId: string, id: string): Promise<Expe
   const doc = await Expense.findOne({ _id: id, organizationId: orgId }).populate("departmentId", "name");
   if (!doc) throw new AppError("NOT_FOUND", "Expense not found");
   refuseBillExpense(doc);
+  refuseVoucherPaid(doc, "marked unpaid");
   await refusePayrollExpense(orgId, doc, "marked unpaid");
   if (!(doc as unknown as Record<string, unknown>).paidOn) {
     throw new AppError("CONFLICT", "This expense is not marked paid");
@@ -1125,7 +1227,7 @@ const MAX_ATTACHMENTS = 10;
 
 // ── Supporting documents: uploaded, never pasted (2026-10-20) ─────────────────
 
-interface StoredAttachment { name: string; url: string; key?: string; size?: number; mimeType?: string; uploadedAt?: Date }
+export interface StoredAttachment { name: string; url: string; key?: string; size?: number; mimeType?: string; uploadedAt?: Date }
 
 /** Where the expense form's uploads wait until the expense is saved with them. */
 const uploadPrefix = (orgId: string) => `expenses/${orgId}/uploads/`;
@@ -1149,7 +1251,7 @@ export async function uploadFormFile(orgId: string, file: ParsedFile): Promise<U
  * each new one uploaded through uploadFormFile for this organization — its address built here. A pasted link, or a
  * key from anywhere else, is refused.
  */
-async function resolveAttachments(orgId: string, input: ExpenseAttachmentInput[], existing: StoredAttachment[]): Promise<StoredAttachment[]> {
+export async function resolveAttachments(orgId: string, input: ExpenseAttachmentInput[], existing: StoredAttachment[]): Promise<StoredAttachment[]> {
   if (input.length > MAX_ATTACHMENTS) throw new AppError("VALIDATION_ERROR", `An expense can hold at most ${MAX_ATTACHMENTS} documents`);
   const { publicUrlFor } = await import("../../lib/storage");
   const out: StoredAttachment[] = [];

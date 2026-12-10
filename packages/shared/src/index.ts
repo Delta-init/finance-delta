@@ -26,6 +26,7 @@ export * from "./schemas/purchase-order.schema";
 export * from "./schemas/bill.schema";
 export * from "./schemas/vendor-credit.schema";
 export * from "./schemas/expense.schema";
+export * from "./schemas/payment-voucher.schema";
 export * from "./schemas/expense-category.schema";
 export * from "./schemas/expense-taxonomy";
 export * from "./schemas/budget.schema";

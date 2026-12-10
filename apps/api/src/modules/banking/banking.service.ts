@@ -213,6 +213,10 @@ async function withPaymentMethods(orgId: string, rows: BankTransactionDTO[]): Pr
   ]);
   const by = new Map<string, string>();
   for (const e of paidOut) if (e.paymentMethod) by.set(String(e.bankTransactionId), String(e.paymentMethod));
+  // A payment voucher's line (2026-12-10) — one that paid its expenses only in part has no expense naming it.
+  const { PaymentVoucherModel } = await import("../payment-voucher/payment-voucher.model");
+  const vouchers = await PaymentVoucherModel.find({ organizationId: org, bankTransactionId: { $in: ids } }).select("paymentMethod bankTransactionId").lean<any[]>();
+  for (const v of vouchers) if (v.paymentMethod) by.set(String(v.bankTransactionId), String(v.paymentMethod));
   for (const p of paidIn) for (const id of [p.a, p.b]) if (id && p.method) by.set(String(id), p.method);
   return rows.map((r) => (by.has(r.id) ? { ...r, paymentMethod: by.get(r.id)! } : r));
 }
@@ -1247,12 +1251,16 @@ async function invoicePaymentLines(orgId: string, accountId: string, invoice: Re
 /** Lines of this account paid by one of these methods: an invoice payment's, or an expense's. */
 async function linesPaidBy(orgId: string, accountId: string, methods: string[]): Promise<Types.ObjectId[]> {
   const { Expense } = await import("../expense/expense.model");
-  const [paidIn, paidOut] = await Promise.all([
+  const { PaymentVoucherModel } = await import("../payment-voucher/payment-voucher.model");
+  const [paidIn, paidOut, byVoucher] = await Promise.all([
     invoicePaymentLines(orgId, accountId, {}, { method: { $in: methods } }),
     Expense.find({ organizationId: new Types.ObjectId(orgId), bankAccountId: new Types.ObjectId(accountId), paymentMethod: { $in: methods }, bankTransactionId: { $ne: null } })
       .distinct("bankTransactionId"),
+    // A payment voucher's line (2026-12-10), by the voucher's method.
+    PaymentVoucherModel.find({ organizationId: new Types.ObjectId(orgId), bankAccountId: new Types.ObjectId(accountId), paymentMethod: { $in: methods }, bankTransactionId: { $ne: null } })
+      .distinct("bankTransactionId"),
   ]);
-  return [...paidIn, ...(paidOut as Types.ObjectId[])];
+  return [...paidIn, ...(paidOut as Types.ObjectId[]), ...(byVoucher as Types.ObjectId[])];
 }
 
 /** Lines of this account that are payments of an invoice carrying one of these tags. */

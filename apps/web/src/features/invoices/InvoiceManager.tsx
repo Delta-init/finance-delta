@@ -52,12 +52,19 @@ const APPROVAL_LABELS: Record<InvoiceApproval, string> = {
 import { useCan } from "@/lib/use-can";
 import { SalespersonLink } from "@/components/split-view/salesperson-link";
 
+/** The day and time an invoice was entered, in Dubai — "09 Dec 2026, 14:44". */
+const enteredOn = (iso: string | undefined) =>
+  iso
+    ? new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Dubai", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(iso))
+    : "—";
+
 const INVOICE_EXPORT_COLUMNS: ExportColumn<Invoice>[] = [
   { header: "Invoice #", value: (inv) => inv.invoiceNumber },
   { header: "Customer", value: (inv) => inv.customerName },
   { header: "Salesperson", value: (inv) => inv.salespersonName },
   { header: "Issue", value: (inv) => inv.issueDate },
   { header: "Due", value: (inv) => inv.dueDate },
+  { header: "Entered", value: (inv) => enteredOn(inv.createdAt) },
   { header: "Status", value: (inv) => inv.status },
   { header: "Type", value: (inv) => (inv.proforma ? "Pro-forma" : "Invoice") },
   { header: "Paid by", value: (inv) => methodsOf(inv.payments.map((p) => p.method)) },
@@ -263,6 +270,8 @@ export function InvoiceManager() {
     { key: "tags", header: "Tags", cell: (inv) => <TagList tags={inv.tags} /> },
     { key: "issue", header: "Issue", sortable: true, cell: (inv) => <span className="text-foreground-muted">{inv.issueDate}</span> },
     { key: "due", header: "Due", sortable: true, cell: (inv) => <span className="text-foreground-muted">{inv.dueDate}</span> },
+    // When it was typed in (2026-12-10) — not the date written on it, which can be any day.
+    { key: "createdAt", header: "Entered", sortable: true, cell: (inv) => <span className="whitespace-nowrap text-foreground-muted">{enteredOn(inv.createdAt)}</span> },
     {
       key: "status",
       header: "Status",

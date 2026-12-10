@@ -27,6 +27,7 @@ export const RESOURCE_LABELS: Record<string, string> = {
   payroll: "Payroll",
   commission: "Commissions",
   tetra_deposit: "CS Portal deposits",
+  activity_log: "Logs",
   loan: "Loans & credit",
   report: "Reports",
   user: "Users",
@@ -67,7 +68,7 @@ export const PERMISSION_SECTIONS: { label: string; resources: string[] }[] = [
   { label: "Purchasing", resources: ["vendor", "po", "bill", "expense"] },
   { label: "Money", resources: ["banking", "inventory", "ledger", "payroll", "commission", "tetra_deposit", "loan"] },
   { label: "Reporting", resources: ["report"] },
-  { label: "Administration", resources: ["user", "role", "department", "organization"] },
+  { label: "Administration", resources: ["user", "role", "department", "organization", "activity_log"] },
 ];
 
 export interface PermissionItem {

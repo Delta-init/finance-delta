@@ -66,6 +66,8 @@ import { startTetraDepositWorker } from "./jobs/tetra-deposit.worker";
 import { startCommissionFeeUpdateWorker } from "./jobs/commission-fee-update.worker";
 import { startInstalmentReminderWorker } from "./jobs/instalment-reminder.worker";
 import { startMailRetryWorker } from "./jobs/mail-retry.worker";
+import { activityLogger } from "./modules/activity-log/activity-log.middleware";
+import activityLogRoutes from "./modules/activity-log/activity-log.routes";
 
 async function bootstrap() {
   // Before anything else: a mail misconfiguration that only shows up per-email,
@@ -100,6 +102,8 @@ async function bootstrap() {
   app.get("/health", (_req, res) => ok(res, { status: "ok" }));
 
   const api = express.Router();
+  // The Logs page (2026-12-10): every change, written as its request ends. Before every route, in none's way.
+  api.use(activityLogger);
   api.use("/auth", authRoutes);
   api.use("/users", userRoutes);
   api.use("/roles", roleRoutes);
@@ -152,6 +156,7 @@ async function bootstrap() {
   api.use("/late-entries", lateEntryRoutes);
   api.use("/tds", tdsRoutes);
   api.use("/email-logs", emailLogRoutes);
+  api.use("/activity-logs", activityLogRoutes);
   api.use("/tetra-deposits", tetraDepositRoutes);
   api.use("/balance-payments", balancePaymentRoutes);
   // Course changes from the sales CRMs (2026-11-23), decided on the Approvals page like balance payments.

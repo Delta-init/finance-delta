@@ -60,7 +60,7 @@ const expenseSourceSchema = new Schema(
     // "payroll": a payroll payment's (payroll/posting.service.ts, 2026-11-05) — key "payroll:<run id>:<payment id>"; paid
     // when that payment is, in its account through the payment's own bank line, and changed only through the payment.
     // "psp_settlement": a PSP settlement's fee (psp-settlement, 2026-11-06) — key "psp:<settlement id>"; it goes with it.
-    kind: { type: String, enum: ["hrms_procurement", "hrms_advance", "hrms_one_time", "hrms_reimbursement", "import", "bill", "payroll", "psp_settlement", "cancellation"], required: true },
+    kind: { type: String, enum: ["hrms_procurement", "hrms_advance", "hrms_one_time", "hrms_reimbursement", "import", "bill", "payroll", "psp_settlement", "cancellation", "cancellation_charge"], required: true },
     key: { type: String, required: true },
     hrmsOrgId: { type: String, required: function (this: { kind?: string }) { return String(this.kind ?? "").startsWith("hrms_"); } },
     requestId: { type: String, required: function (this: { kind?: string }) { return String(this.kind ?? "").startsWith("hrms_"); } },
@@ -99,6 +99,28 @@ const expenseCancellationSchema = new Schema(
     reversalId: { type: Schema.Types.ObjectId, ref: "Expense", default: null },
     reversalNumber: { type: String, default: "" },
     refundableMinor: { type: Number, required: true },
+    /** Cancelled while only part paid: what was never paid, no longer owed to the vendor. Its `paidOn` was set by the cancellation. */
+    unpaidMinor: { type: Number, default: 0 },
+    /**
+     * Closed with what the vendor kept (2026-12-10): a charge expense (source "cancellation_charge", "<number>-D") books
+     * what was still owed back on that day, and nothing more is owed. Null while the money is still expected.
+     */
+    closed: {
+      type: new Schema(
+        {
+          on: { type: Date, required: true },
+          reason: { type: String, required: true },
+          byId: { type: Schema.Types.ObjectId, ref: "User", default: null },
+          byName: { type: String, default: "" },
+          at: { type: Date, default: Date.now },
+          chargeId: { type: Schema.Types.ObjectId, ref: "Expense", default: null },
+          chargeNumber: { type: String, default: "" },
+          amountMinor: { type: Number, required: true },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
   },
   { _id: false },
 );

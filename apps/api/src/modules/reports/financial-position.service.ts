@@ -613,6 +613,7 @@ const NOTES: Record<FPReport, string[]> = {
     RECORDED,
     NOT_SECURED + " Pro-forma balances (conditional future instalments) are shown apart — the net is given with and without them — and old-books balances are left out. Uncollected receivables are never in available cash.",
     "Obligations are recorded ones and are not all due now. Indicative VAT is not included. Employee advances count only the part that can be calculated.",
+    "Owed back by vendors = purchases cancelled after they were paid, until the refund is recorded or the purchase is closed with what the vendor kept.",
     "Available cash less obligations = estimated available cash (bank + petty cash) less every approved unpaid obligation recorded, whatever its due date.",
     HRMS_NOW,
   ],
@@ -668,10 +669,10 @@ export async function financialReport(orgId: string, report: FPReport, from: str
   } else if (report === "advances") {
     ({ rows, sides } = await advancesOf(orgId, base, asOf, warnings));
   } else {
-    const [bank, rec, obl] = await Promise.all([bankData(orgId), receivableData(orgId, asOf), obligationData(orgId)]);
+    const [bank, rec, obl, owedBack] = await Promise.all([bankData(orgId), receivableData(orgId, asOf), obligationData(orgId), vendorRefundData(orgId)]);
     const reimb = await reimbursementRows(orgId, base, asOf, warnings);
     const adv = await advancesOf(orgId, base, asOf, warnings);
-    const build = (d: string, withReimb: boolean) => positionOf(base, cashOf(bank, base, d), receivablesOf(rec, base, d), obligationsOf(obl, base, d, { reimbursements: withReimb ? reimb : [], vat: [] }), d === asOf ? adv : null);
+    const build = (d: string, withReimb: boolean) => positionOf(base, cashOf(bank, base, d), receivablesOf(rec, base, d), obligationsOf(obl, base, d, { reimbursements: withReimb ? reimb : [], vat: [] }), d === asOf ? adv : null, vendorRefundRows(owedBack, base, d));
     ({ rows, sides } = build(asOf, true));
     months = monthEnds(from, asOf).map((end) => ({ month: end.slice(0, 7), sides: build(end, end === asOf).sides }));
     warnings.push(...warningsFor(accountsAt(bank, asOf), asOf));
@@ -680,24 +681,56 @@ export async function financialReport(orgId: string, report: FPReport, from: str
   return { report, currency: base, from, to, asOf, sides, months, notes: NOTES[report], warnings, recordCount: rows.length, rows };
 }
 
+/*
+ * Owed back by vendors (2026-12-10): purchases cancelled after they were paid, until the money comes back. As of a day:
+ * cancelled by then, less the refund vouchers received by then, and nothing once it was closed with what the vendor
+ * kept (that part is a charge expense, not money due). Money due to the organization, apart from customer receivables.
+ */
+async function vendorRefundData(orgId: string) {
+  return Expense.find({ organizationId: oid(orgId), cancellation: { $ne: null } })
+    .select("expenseNumber description category subcategoryName currency cancellation.cancelledOn cancellation.refundableMinor cancellation.closed.on refunds.amountMinor refunds.receivedOn").lean<any[]>();
+}
+function vendorRefundRows(data: any[], base: string, asOf: string): FPRow[] {
+  const cut = endOf(asOf).getTime();
+  const rows: FPRow[] = [];
+  for (const e of data) {
+    const c = e.cancellation;
+    if (!c || new Date(c.cancelledOn).getTime() > cut) continue;
+    if (c.closed?.on && new Date(c.closed.on).getTime() <= cut) continue;
+    const original = Number(c.refundableMinor) || 0;
+    const back = ((e.refunds ?? []) as any[]).filter((r) => new Date(r.receivedOn).getTime() <= cut).reduce((n, r) => n + (Number(r.amountMinor) || 0), 0);
+    const amount = original - back;
+    if (amount <= 0) continue;
+    const date = day(c.cancelledOn);
+    rows.push({
+      id: `refund:${e._id}`, date, month: date.slice(0, 7), number: e.expenseNumber ?? "", title: e.description ?? "",
+      detail: [e.subcategoryName, "purchase cancelled after it was paid"].filter(Boolean).join(" · "), section: "have", line: "vendor_refunds",
+      category: e.category ?? "", status: back ? "Partly refunded" : "Refund pending", amountMinor: amount, currency: String(e.currency || base).toUpperCase(),
+      href: `/expenses/${e._id}`, kind: "vendor refund", originalMinor: original, settledMinor: back, creditMinor: 0,
+    });
+  }
+  return rows;
+}
+
 async function vatRow(orgId: string, base: string, asOf: string): Promise<FPRow[]> {
   const from = `${asOf.slice(0, 7)}-01`;
   const vat = await getVATReport(orgId, from, asOf, base);
   return [{ id: `vat:${from}`, date: asOf, month: asOf.slice(0, 7), number: "", title: `VAT ${from} to ${asOf}`, detail: `output ${(vat.outputTaxMinor / 100).toFixed(2)} − input ${(vat.inputTaxMinor / 100).toFixed(2)}; indicative, not added`, section: "info", line: "vat", category: "VAT", status: "Indicative", amountMinor: vat.netPayableMinor, currency: base, href: "/reports/vat" }];
 }
 
-function positionOf(base: string, cash: ReturnType<typeof cashOf>, rec: ReturnType<typeof receivablesOf>, obl: ReturnType<typeof obligationsOf>, adv: Awaited<ReturnType<typeof advancesOf>> | null) {
+function positionOf(base: string, cash: ReturnType<typeof cashOf>, rec: ReturnType<typeof receivablesOf>, obl: ReturnType<typeof obligationsOf>, adv: Awaited<ReturnType<typeof advancesOf>> | null, vendorRefunds: FPRow[] = []) {
   const rows: FPRow[] = [];
   const take = (src: FPRow[], section: string, line: string, pick: (r: FPRow) => boolean, sign = 1) => { for (const r of src.filter(pick)) rows.push({ ...r, section, line, amountMinor: sign * r.amountMinor }); };
   take(cash.rows, "have", "cash", (r) => r.section === "bank" || r.section === "petty");
   take(cash.rows, "have", "psp", (r) => r.section === "psp");
   take(rec.rows, "have", "receivables", (r) => r.section === "kind" && (r.line === "invoice" || r.line === "enrolment"));
   if (adv) take(adv.rows, "have", "advances", (r) => r.section === "outstanding" && r.amountMinor > 0);
+  for (const r of vendorRefunds) rows.push(r);
   take(rec.rows, "apart", "proforma", (r) => r.section === "kind" && r.line === "proforma");
   take(rec.rows, "apart", "old_books", (r) => r.section === "kind" && r.line === "old_books");
   for (const k of ["bills", "salaries", "commission", "expenses", "reimbursements", "loans"]) take(obl.rows, "owe", k, (r) => r.section === "obl" && r.line === k);
   const sides = sidesOf(rows, base, [
-    { key: "have", title: "What the organization has and is owed", lines: [{ key: "cash", label: "Cash and bank balances (estimated available)" }, { key: "psp", label: "Pending PSP settlements" }, { key: "receivables", label: "Customer receivables — issued invoices and enrolment balances" }, { key: "advances", label: "Employee advances outstanding (calculable part)" }] },
+    { key: "have", title: "What the organization has and is owed", lines: [{ key: "cash", label: "Cash and bank balances (estimated available)" }, { key: "psp", label: "Pending PSP settlements" }, { key: "receivables", label: "Customer receivables — issued invoices and enrolment balances" }, { key: "advances", label: "Employee advances outstanding (calculable part)" }, { key: "vendor_refunds", label: "Owed back by vendors — purchases cancelled after payment" }] },
     { key: "owe", title: "What the organization owes (recorded)", lines: [{ key: "bills", label: "Supplier payables" }, { key: "salaries", label: "Unpaid salaries" }, { key: "commission", label: "Unpaid commission" }, { key: "expenses", label: "Unpaid approved expenses" }, { key: "reimbursements", label: "Reimbursements payable" }, { key: "loans", label: "Loans taken (principal)" }] },
     { key: "apart", title: "Shown apart, not in the net", lines: [{ key: "proforma", label: "Pro-forma balances (conditional future instalments)" }, { key: "old_books", label: "Old-books receivables" }] },
   ], (sum) => [

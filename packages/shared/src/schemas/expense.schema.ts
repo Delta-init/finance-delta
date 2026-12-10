@@ -287,8 +287,19 @@ export const expenseSchema = z.object({
     reversal: z.object({ id: z.string(), number: z.string() }).optional(),
     refundableMinor: z.number(),
     refundedMinor: z.number(),
+    /** Still owed back — nothing once it was closed with a deduction. */
     leftMinor: z.number(),
-    status: z.enum(["refund_pending", "partially_refunded", "fully_refunded"]),
+    status: z.enum(["refund_pending", "partially_refunded", "fully_refunded", "closed_with_deduction"]),
+    /** Cancelled while only part paid: what was never paid, and is no longer owed to the vendor. */
+    unpaidMinor: z.number().optional(),
+    /** Closed with what the vendor kept: when, why, and the charge expense that books it (the vendor's confirmation is on that expense). */
+    closed: z.object({
+      on: z.string(),
+      reason: z.string(),
+      byName: z.string(),
+      deductedMinor: z.number(),
+      charge: z.object({ id: z.string(), number: z.string() }).optional(),
+    }).optional(),
   }).optional(),
   /** Each refund voucher that brought money back on it, oldest first. */
   refunds: z.array(z.object({
@@ -302,6 +313,8 @@ export const expenseSchema = z.object({
   })).optional(),
   /** On a reversal: the cancelled purchase it takes out of spending. It is changed only from that purchase. */
   cancels: z.object({ id: z.string(), number: z.string() }).optional(),
+  /** On a cancellation charge: the cancelled purchase whose vendor kept it. It is changed only from that purchase. */
+  chargeOf: z.object({ id: z.string(), number: z.string() }).optional(),
   approvedById: z.string().optional(),
   approvedByName: z.string().optional(),
   approvedAt: z.string().optional(),

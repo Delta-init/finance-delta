@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CancelPurchaseInput, CreateRefundVoucherInput, Expense, RefundSummary, RefundVoucher, VoidRefundVoucherInput } from "@delta/shared";
+import type { CancelPurchaseInput, CloseWithDeductionInput, CreateRefundVoucherInput, Expense, RefundSummary, RefundVoucher, VoidRefundVoucherInput } from "@delta/shared";
 import { api, qs, type QueryParams } from "@/lib/api";
 
 /*
@@ -49,6 +49,26 @@ export function useUndoCancellation(expenseId: string) {
   return useMutation({
     meta: { skipToast: true },
     mutationFn: () => api.post<Expense>(`expenses/${expenseId}/undo-cancellation`, {}),
+    onSuccess: () => refresh(qc),
+  });
+}
+
+/** Closed with what the vendor kept: what is still owed back becomes a charge expense. */
+export function useCloseWithDeduction(expenseId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: { skipToast: true },
+    mutationFn: (input: CloseWithDeductionInput) => api.post<Expense>(`expenses/${expenseId}/close-with-deduction`, input),
+    onSuccess: () => refresh(qc),
+  });
+}
+
+/** A closing taken back: the charge goes and the money is owed back again. */
+export function useReopenRefund(expenseId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: { skipToast: true },
+    mutationFn: () => api.post<Expense>(`expenses/${expenseId}/reopen-refund`, {}),
     onSuccess: () => refresh(qc),
   });
 }

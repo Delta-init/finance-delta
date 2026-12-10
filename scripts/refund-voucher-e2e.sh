@@ -31,6 +31,8 @@ mongod --dbpath "$WORK/db" --port "$MONGO_PORT" --bind_ip 127.0.0.1 --fork --log
 export MONGODB_URI="mongodb://127.0.0.1:$MONGO_PORT/finance-refund-voucher-e2e"
 export JWT_ACCESS_SECRET="$LONG" JWT_REFRESH_SECRET="$LONG"
 export SMTP_HOST="" SMTP_USER="" SMTP_PASS="" RESEND_API_KEY="" LMS_API_URL="" LMS_S2S_SECRET="" COMMISSION_API_URL="" COMMISSION_S2S_SECRET=""
+# HRMS is never called from here: the notice about a cancelled purchase request must fail quietly, not reach a server.
+export HRMS_API_URL="" HRMS_CLIENT_ID="" HRMS_INTEGRATION_SECRET=""
 export NODE_ENV=development RUN_SCHEDULERS=false
 
 cd "$REPO/apps/api"

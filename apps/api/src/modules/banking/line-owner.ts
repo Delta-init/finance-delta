@@ -18,6 +18,10 @@ export async function lineOwner(orgId: string, txId: unknown): Promise<string | 
   const { voucherOfLine } = await import("../payment-voucher/payment-voucher.service");
   const v = await voucherOfLine(orgId, id);
   if (v) return `payment voucher ${v.voucherNumber} — void the voucher to take it out`;
+  // A refund voucher's money in (2026-12-10): matched to its expense, but the voucher's line.
+  const { refundVoucherOfLine } = await import("../refund-voucher/refund-voucher.service");
+  const r = await refundVoucherOfLine(orgId, id);
+  if (r) return `refund voucher ${r.voucherNumber} — void the voucher to take it out`;
   const e = await Expense.findOne({ organizationId: org, bankTransactionId: id }).select("expenseNumber").lean<any>();
   if (e) return `expense ${e.expenseNumber ?? ""}`.trim();
   const b = await Bill.findOne({ organizationId: org, "payments.bankTransactionId": id }).select("billNumber").lean<any>();

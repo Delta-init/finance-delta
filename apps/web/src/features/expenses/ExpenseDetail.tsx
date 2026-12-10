@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { CancelPurchaseButton, ExpenseRefundCard } from "@/features/refund-vouchers/ExpenseRefundCard";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -305,7 +306,7 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
                   <Button size="sm"><Stamp className="h-4 w-4" /> Pay the rest</Button>
                 </Link>
               )
-            ) : expense.paidOn ? (
+            ) : expense.cancellation || expense.cancels ? null : expense.paidOn ? (
               <Button
                 variant="outline"
                 size="sm"
@@ -330,8 +331,13 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
               </>
             )
           )}
+          {/* The order was cancelled after it was paid (2026-12-10): the vendor owes the money back. */}
+          <CancelPurchaseButton expense={expense} />
         </div>
       </div>
+
+      {/* A cancelled purchase: what is owed back, what came, and the refund actions — or, on its reversal, where it came from. */}
+      <ExpenseRefundCard expense={expense} />
 
       {awaitingPayment && (
         <div className="rounded-lg border border-warning/30 bg-warning/5 p-4 text-sm">

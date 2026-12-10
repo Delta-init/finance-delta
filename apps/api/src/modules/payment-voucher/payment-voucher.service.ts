@@ -363,6 +363,9 @@ export async function voidVoucher(orgId: string, id: string, input: VoidPaymentV
   if (!doc) throw new AppError("NOT_FOUND", "Payment voucher not found");
   if (doc.status === "voided") throw new AppError("CONFLICT", `${doc.voucherNumber} is voided already`);
   const v = doc as unknown as Record<string, any>;
+  // Not while one of its expenses is a cancelled purchase (2026-12-10): this payment is what its refund answers.
+  const { refuseVoidOverCancelled } = await import("../refund-voucher/refund-voucher.service");
+  await refuseVoidOverCancelled(orgId, ((v.lines ?? []) as any[]).map((l) => l.expenseId), doc.voucherNumber);
   // Not once a bank statement was reconciled against its line (a petty cash tin's count can be redone).
   await assertDebitMovable(orgId, v.bankTransactionId);
   const by = (await User.findById(userId).select("name").lean<{ name?: string }>())?.name ?? "";

@@ -60,7 +60,7 @@ const expenseSourceSchema = new Schema(
     // "payroll": a payroll payment's (payroll/posting.service.ts, 2026-11-05) — key "payroll:<run id>:<payment id>"; paid
     // when that payment is, in its account through the payment's own bank line, and changed only through the payment.
     // "psp_settlement": a PSP settlement's fee (psp-settlement, 2026-11-06) — key "psp:<settlement id>"; it goes with it.
-    kind: { type: String, enum: ["hrms_procurement", "hrms_advance", "hrms_one_time", "hrms_reimbursement", "import", "bill", "payroll", "psp_settlement"], required: true },
+    kind: { type: String, enum: ["hrms_procurement", "hrms_advance", "hrms_one_time", "hrms_reimbursement", "import", "bill", "payroll", "psp_settlement", "cancellation"], required: true },
     key: { type: String, required: true },
     hrmsOrgId: { type: String, required: function (this: { kind?: string }) { return String(this.kind ?? "").startsWith("hrms_"); } },
     requestId: { type: String, required: function (this: { kind?: string }) { return String(this.kind ?? "").startsWith("hrms_"); } },
@@ -83,6 +83,35 @@ const expenseVoucherPaymentSchema = new Schema(
     bankAccountId: { type: Schema.Types.ObjectId, default: null },
     accountName: { type: String, default: "" },
     bankTransactionId: { type: Schema.Types.ObjectId, default: null },
+    reference: { type: String, default: "" },
+  },
+  { _id: false },
+);
+
+/** A paid purchase's cancellation (2026-12-10): when, why, by whom, its reversal, and what the vendor owes back. */
+const expenseCancellationSchema = new Schema(
+  {
+    cancelledOn: { type: Date, required: true },
+    reason: { type: String, required: true },
+    byId: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    byName: { type: String, default: "" },
+    at: { type: Date, default: Date.now },
+    reversalId: { type: Schema.Types.ObjectId, ref: "Expense", default: null },
+    reversalNumber: { type: String, default: "" },
+    refundableMinor: { type: Number, required: true },
+  },
+  { _id: false },
+);
+
+/** One refund voucher's money back on it (2026-12-10). */
+const expenseRefundSchema = new Schema(
+  {
+    voucherId: { type: Schema.Types.ObjectId, ref: "RefundVoucher", required: true },
+    voucherNumber: { type: String, required: true },
+    amountMinor: { type: Number, required: true },
+    receivedOn: { type: Date, required: true },
+    paymentMethod: { type: String, default: "" },
+    accountName: { type: String, default: "" },
     reference: { type: String, default: "" },
   },
   { _id: false },
@@ -159,6 +188,14 @@ const expenseSchema = new Schema(
      */
     paidMinor: { type: Number, default: 0 },
     voucherPayments: { type: [expenseVoucherPaymentSchema], default: [] },
+    /**
+     * Cancelled after it was paid (2026-12-10, refund-voucher.service.ts). The expense itself stands — its payment
+     * and its line in Banking did happen; a reversal expense (source "cancellation", the same amounts minus, on the
+     * day it was cancelled) takes it out of spending, and `refunds` is the money that came back on refund vouchers.
+     */
+    cancellation: { type: expenseCancellationSchema, default: null },
+    refundedMinor: { type: Number, default: 0 },
+    refunds: { type: [expenseRefundSchema], default: [] },
     approvedById: { type: Schema.Types.ObjectId, ref: "User" },
     approvedByName: { type: String },
     approvedAt: { type: Date },

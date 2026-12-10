@@ -276,6 +276,32 @@ export const expenseSchema = z.object({
   partPaid: z.object({ paidMinor: z.number(), leftMinor: z.number() }).optional(),
   /** Each payment voucher that paid on it, oldest first. */
   voucherPayments: z.array(expenseVoucherPaymentSchema).optional(),
+  /**
+   * Cancelled after it was paid (2026-12-10, refund-voucher.schema.ts): when and why, the reversal that takes it out
+   * of spending, what the vendor owes back and how much of it has come.
+   */
+  cancellation: z.object({
+    cancelledOn: z.string(),
+    reason: z.string(),
+    byName: z.string(),
+    reversal: z.object({ id: z.string(), number: z.string() }).optional(),
+    refundableMinor: z.number(),
+    refundedMinor: z.number(),
+    leftMinor: z.number(),
+    status: z.enum(["refund_pending", "partially_refunded", "fully_refunded"]),
+  }).optional(),
+  /** Each refund voucher that brought money back on it, oldest first. */
+  refunds: z.array(z.object({
+    voucherId: z.string(),
+    voucherNumber: z.string(),
+    amountMinor: z.number(),
+    receivedOn: z.string(),
+    paymentMethod: z.string().optional(),
+    accountName: z.string().optional(),
+    reference: z.string().optional(),
+  })).optional(),
+  /** On a reversal: the cancelled purchase it takes out of spending. It is changed only from that purchase. */
+  cancels: z.object({ id: z.string(), number: z.string() }).optional(),
   approvedById: z.string().optional(),
   approvedByName: z.string().optional(),
   approvedAt: z.string().optional(),

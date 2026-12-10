@@ -1,0 +1,507 @@
+{
+  "at": "2026-11-10T09:32:33.056Z",
+  "invoices": [
+    {
+      "_id": "6ad7b6167f5927fad36611a1",
+      "invoiceNumber": "IN-00197",
+      "attachments": [
+        {
+          "name": "Screenshot 2026-10-21 001628.png",
+          "url": "https://pub-8f8e5004f2ce4792b759204766030a39.r2.dev/invoices/6a32b0ff0464997e03f1c989/6ad7b6167f5927fad36611a1/1792567006834-Screenshot_2026-10-21_001628.png",
+          "key": "invoices/6a32b0ff0464997e03f1c989/6ad7b6167f5927fad36611a1/1792567006834-Screenshot_2026-10-21_001628.png",
+          "size": {
+            "$numberInt": "64560"
+          },
+          "mimeType": "image/png",
+          "uploadedAt": {
+            "$date": {
+              "$numberLong": "1792567007729"
+            }
+          }
+        }
+      ],
+      "payments": [
+        {
+          "method": "tabby",
+          "amountMinor": {
+            "$numberInt": "550000"
+          },
+          "paidOn": {
+            "$date": {
+              "$numberLong": "1792454400000"
+            }
+          },
+          "reference": "",
+          "notes": "Collected at the close — recorded on approval",
+          "accountName": "Delta Bank",
+          "chargesMinor": {
+            "$numberInt": "37695"
+          },
+          "proofUrl": "https://pub-8f8e5004f2ce4792b759204766030a39.r2.dev/enrolment-receipts/6ad388b1d2460d1f7a1d1d21/1792521738300-a2cbff7b-7ef0-498e-84eb-375b7cddb8f9.jpeg",
+          "proofKey": "enrolment-receipts/6ad388b1d2460d1f7a1d1d21/1792521738300-a2cbff7b-7ef0-498e-84eb-375b7cddb8f9.jpeg",
+          "bankAccountId": {
+            "$oid": "6a8fe8efb6cbabb71d6b75b1"
+          },
+          "bankTransactionId": {
+            "$oid": "6ad867036cf8d928659df4fb"
+          },
+          "bankChargesTransactionId": {
+            "$oid": "6ad867346cf8d928659df564"
+          },
+          "bankAmountMinor": {
+            "$numberInt": "512305"
+          },
+          "bankCurrency": "AED",
+          "bankNote": "",
+          "lateEntry": null,
+          "_id": {
+            "$oid": "6ad867036cf8d928659df4f7"
+          },
+          "createdAt": {
+            "$date": {
+              "$numberLong": "1792567043123"
+            }
+          },
+          "updatedAt": {
+            "$date": {
+              "$numberLong": "1792567092097"
+            }
+          }
+        }
+      ],
+      "declaredPayments": [
+        {
+          "method": "tabby",
+          "amountMinor": {
+            "$numberInt": "550000"
+          },
+          "paidOn": "2026-10-20",
+          "receipt": {
+            "name": "a2cbff7b-7ef0-498e-84eb-375b7cddb8f9.jpeg",
+            "url": "https://pub-8f8e5004f2ce4792b759204766030a39.r2.dev/enrolment-receipts/6ad388b1d2460d1f7a1d1d21/1792521738300-a2cbff7b-7ef0-498e-84eb-375b7cddb8f9.jpeg",
+            "key": "enrolment-receipts/6ad388b1d2460d1f7a1d1d21/1792521738300-a2cbff7b-7ef0-498e-84eb-375b7cddb8f9.jpeg",
+            "size": {
+              "$numberInt": "71570"
+            },
+            "mimeType": "image/jpeg"
+          }
+        }
+      ]
+    },
+    {
+      "_id": "6adbbc2fd6f76381136e26b6",
+      "invoiceNumber": "IN-00213",
+      "attachments": [
+        {
+          "name": "image.png",
+          "url": "https://pub-8f8e5004f2ce4792b759204766030a39.r2.dev/invoices/6a32b0ff0464997e03f1c989/6adbbc2fd6f76381136e26b6/1792826470630-image.png",
+          "key": "invoices/6a32b0ff0464997e03f1c989/6adbbc2fd6f76381136e26b6/1792826470630-image.png",
+          "size": {
+            "$numberInt": "68399"
+          },
+          "mimeType": "image/png",
+          "uploadedAt": {
+            "$date": {
+              "$numberLong": "1792826471024"
+            }
+          }
+        }
+      ],
+      "payments": [
+        {
+          "method": "tabby",
+          "amountMinor": {
+            "$numberInt": "225000"
+          },
+          "paidOn": {
+            "$date": {
+              "$numberLong": "1792713600000"
+            }
+          },
+          "reference": "",
+          "notes": "Collected at the close — recorded on approval",
+          "accountName": "Delta Bank",
+          "chargesMinor": {
+            "$numberInt": "0"
+          },
+          "proofUrl": "https://pub-8f8e5004f2ce4792b759204766030a39.r2.dev/enrolment-receipts/6ad900016b717b9c77ab0a75/1792785280703-8dff45ec-a0b1-42bc-98d2-590f0855329e.jpeg",
+          "proofKey": "enrolment-receipts/6ad900016b717b9c77ab0a75/1792785280703-8dff45ec-a0b1-42bc-98d2-590f0855329e.jpeg",
+          "bankAccountId": {
+            "$oid": "6a8fe8efb6cbabb71d6b75b1"
+          },
+          "bankTransactionId": {
+            "$oid": "6adc5c73d6f76381136e83cb"
+          },
+          "bankChargesTransactionId": null,
+          "bankAmountMinor": {
+            "$numberInt": "225000"
+          },
+          "bankCurrency": "AED",
+          "bankNote": "",
+          "lateEntry": null,
+          "_id": {
+            "$oid": "6adc5c73d6f76381136e83c7"
+          },
+          "createdAt": {
+            "$date": {
+              "$numberLong": "1792826483087"
+            }
+          },
+          "updatedAt": {
+            "$date": {
+              "$numberLong": "1792826483133"
+            }
+          }
+        }
+      ],
+      "declaredPayments": [
+        {
+          "method": "tabby",
+          "amountMinor": {
+            "$numberInt": "225000"
+          },
+          "paidOn": "2026-10-23",
+          "receipt": {
+            "name": "8dff45ec-a0b1-42bc-98d2-590f0855329e.jpeg",
+            "url": "https://pub-8f8e5004f2ce4792b759204766030a39.r2.dev/enrolment-receipts/6ad900016b717b9c77ab0a75/1792785280703-8dff45ec-a0b1-42bc-98d2-590f0855329e.jpeg",
+            "key": "enrolment-receipts/6ad900016b717b9c77ab0a75/1792785280703-8dff45ec-a0b1-42bc-98d2-590f0855329e.jpeg",
+            "size": {
+              "$numberInt": "46397"
+            },
+            "mimeType": "image/jpeg"
+          }
+        }
+      ]
+    },
+    {
+      "_id": "6adc6147d6f76381136e8a20",
+      "invoiceNumber": "IN-00216",
+      "attachments": [
+        {
+          "name": "WhatsApp Image 2026-10-24 at 11.41.13 AM.jpeg",
+          "url": "https://pub-8f8e5004f2ce4792b759204766030a39.r2.dev/enrolment-receipts/6ad8a58c6b717b9c77a90f28/1792827687788-WhatsApp_Image_2026-10-24_at_11.41.13_AM.jpeg",
+          "key": "enrolment-receipts/6ad8a58c6b717b9c77a90f28/1792827687788-WhatsApp_Image_2026-10-24_at_11.41.13_AM.jpeg",
+          "size": {
+            "$numberInt": "74783"
+          },
+          "mimeType": "image/jpeg",
+          "uploadedAt": {
+            "$date": {
+              "$numberLong": "1792827719422"
+            }
+          }
+        },
+        {
+          "name": "image.png",
+          "url": "https://pub-8f8e5004f2ce4792b759204766030a39.r2.dev/invoices/6a32b0ff0464997e03f1c989/6adc6147d6f76381136e8a20/1793202236842-image.png",
+          "key": "invoices/6a32b0ff0464997e03f1c989/6adc6147d6f76381136e8a20/1793202236842-image.png",
+          "size": {
+            "$numberInt": "67143"
+          },
+          "mimeType": "image/png",
+          "uploadedAt": {
+            "$date": {
+              "$numberLong": "1793202237671"
+            }
+          }
+        }
+      ],
+      "payments": [
+        {
+          "method": "tabby",
+          "amountMinor": {
+            "$numberInt": "112500"
+          },
+          "paidOn": {
+            "$date": {
+              "$numberLong": "1792713600000"
+            }
+          },
+          "reference": "",
+          "notes": "Collected at the close — recorded on approval",
+          "accountName": "Delta Bank",
+          "chargesMinor": {
+            "$numberInt": "0"
+          },
+          "proofUrl": "https://pub-8f8e5004f2ce4792b759204766030a39.r2.dev/enrolment-receipts/6ad8a58c6b717b9c77a90f28/1792827687788-WhatsApp_Image_2026-10-24_at_11.41.13_AM.jpeg",
+          "proofKey": "enrolment-receipts/6ad8a58c6b717b9c77a90f28/1792827687788-WhatsApp_Image_2026-10-24_at_11.41.13_AM.jpeg",
+          "bankAccountId": {
+            "$oid": "6a8fe8efb6cbabb71d6b75b1"
+          },
+          "bankTransactionId": {
+            "$oid": "6adc94cb3b20534c0f8d3590"
+          },
+          "bankChargesTransactionId": null,
+          "bankAmountMinor": {
+            "$numberInt": "112500"
+          },
+          "bankCurrency": "AED",
+          "bankNote": "",
+          "lateEntry": null,
+          "_id": {
+            "$oid": "6adc94cb3b20534c0f8d358b"
+          },
+          "createdAt": {
+            "$date": {
+              "$numberLong": "1792840907064"
+            }
+          },
+          "updatedAt": {
+            "$date": {
+              "$numberLong": "1792840907121"
+            }
+          }
+        },
+        {
+          "method": "tamara",
+          "amountMinor": {
+            "$numberInt": "112500"
+          },
+          "paidOn": {
+            "$date": {
+              "$numberLong": "1792713600000"
+            }
+          },
+          "reference": "",
+          "notes": "Collected at the close — recorded on approval",
+          "accountName": "Delta Bank",
+          "chargesMinor": {
+            "$numberInt": "0"
+          },
+          "proofUrl": "https://pub-8f8e5004f2ce4792b759204766030a39.r2.dev/enrolment-receipts/6ad8a58c6b717b9c77a90f28/1792835920290-WhatsApp_Image_2026-10-24_at_10.20.51_AM.jpeg",
+          "proofKey": "enrolment-receipts/6ad8a58c6b717b9c77a90f28/1792835920290-WhatsApp_Image_2026-10-24_at_10.20.51_AM.jpeg",
+          "bankAccountId": {
+            "$oid": "6a8fe8efb6cbabb71d6b75b1"
+          },
+          "bankTransactionId": {
+            "$oid": "6adc94cb3b20534c0f8d359a"
+          },
+          "bankChargesTransactionId": null,
+          "bankAmountMinor": {
+            "$numberInt": "112500"
+          },
+          "bankCurrency": "AED",
+          "bankNote": "",
+          "lateEntry": null,
+          "_id": {
+            "$oid": "6adc94cb3b20534c0f8d358c"
+          },
+          "createdAt": {
+            "$date": {
+              "$numberLong": "1792840907064"
+            }
+          },
+          "updatedAt": {
+            "$date": {
+              "$numberLong": "1792840907170"
+            }
+          }
+        }
+      ],
+      "declaredPayments": [
+        {
+          "method": "tabby",
+          "amountMinor": {
+            "$numberInt": "112500"
+          },
+          "paidOn": "2026-10-23",
+          "receipt": {
+            "name": "WhatsApp Image 2026-10-24 at 11.41.13 AM.jpeg",
+            "url": "https://pub-8f8e5004f2ce4792b759204766030a39.r2.dev/enrolment-receipts/6ad8a58c6b717b9c77a90f28/1792827687788-WhatsApp_Image_2026-10-24_at_11.41.13_AM.jpeg",
+            "key": "enrolment-receipts/6ad8a58c6b717b9c77a90f28/1792827687788-WhatsApp_Image_2026-10-24_at_11.41.13_AM.jpeg",
+            "size": {
+              "$numberInt": "74783"
+            },
+            "mimeType": "image/jpeg"
+          }
+        },
+        {
+          "method": "tamara",
+          "amountMinor": {
+            "$numberInt": "112500"
+          },
+          "paidOn": "2026-10-23",
+          "receipt": {
+            "name": "WhatsApp Image 2026-10-24 at 10.20.51 AM.jpeg",
+            "url": "https://pub-8f8e5004f2ce4792b759204766030a39.r2.dev/enrolment-receipts/6ad8a58c6b717b9c77a90f28/1792835920290-WhatsApp_Image_2026-10-24_at_10.20.51_AM.jpeg",
+            "key": "enrolment-receipts/6ad8a58c6b717b9c77a90f28/1792835920290-WhatsApp_Image_2026-10-24_at_10.20.51_AM.jpeg",
+            "size": {
+              "$numberInt": "57873"
+            },
+            "mimeType": "image/jpeg"
+          }
+        }
+      ]
+    },
+    {
+      "_id": "6adda3611b86145a3dcb56fe",
+      "invoiceNumber": "IN-00229",
+      "attachments": [
+        {
+          "name": "image.png",
+          "url": "https://pub-8f8e5004f2ce4792b759204766030a39.r2.dev/invoices/6a32b0ff0464997e03f1c989/6adda3611b86145a3dcb56fe/1792915120979-image.png",
+          "key": "invoices/6a32b0ff0464997e03f1c989/6adda3611b86145a3dcb56fe/1792915120979-image.png",
+          "size": {
+            "$numberInt": "98728"
+          },
+          "mimeType": "image/png",
+          "uploadedAt": {
+            "$date": {
+              "$numberLong": "1792915121506"
+            }
+          }
+        }
+      ],
+      "payments": [
+        {
+          "method": "tamara",
+          "amountMinor": {
+            "$numberInt": "225000"
+          },
+          "paidOn": {
+            "$date": {
+              "$numberLong": "1792886400000"
+            }
+          },
+          "reference": "",
+          "notes": "Collected at the close — recorded on approval",
+          "accountName": "Delta Bank",
+          "chargesMinor": {
+            "$numberInt": "0"
+          },
+          "proofUrl": "https://pub-8f8e5004f2ce4792b759204766030a39.r2.dev/enrolment-receipts/6a85f25dcb8eb63ebed6c36d/1792910165561-24731884-c031-4c3b-af9f-1265b8adc2f9.jpeg",
+          "proofKey": "enrolment-receipts/6a85f25dcb8eb63ebed6c36d/1792910165561-24731884-c031-4c3b-af9f-1265b8adc2f9.jpeg",
+          "bankAccountId": {
+            "$oid": "6a8fe8efb6cbabb71d6b75b1"
+          },
+          "bankTransactionId": {
+            "$oid": "6addb6c71b86145a3dcb643d"
+          },
+          "bankChargesTransactionId": null,
+          "bankAmountMinor": {
+            "$numberInt": "225000"
+          },
+          "bankCurrency": "AED",
+          "bankNote": "",
+          "lateEntry": null,
+          "_id": {
+            "$oid": "6addb6c71b86145a3dcb6439"
+          },
+          "createdAt": {
+            "$date": {
+              "$numberLong": "1792915143369"
+            }
+          },
+          "updatedAt": {
+            "$date": {
+              "$numberLong": "1792915143536"
+            }
+          }
+        }
+      ],
+      "declaredPayments": [
+        {
+          "method": "tamara",
+          "amountMinor": {
+            "$numberInt": "225000"
+          },
+          "paidOn": "2026-10-25",
+          "receipt": {
+            "name": "24731884-c031-4c3b-af9f-1265b8adc2f9.jpeg",
+            "url": "https://pub-8f8e5004f2ce4792b759204766030a39.r2.dev/enrolment-receipts/6a85f25dcb8eb63ebed6c36d/1792910165561-24731884-c031-4c3b-af9f-1265b8adc2f9.jpeg",
+            "key": "enrolment-receipts/6a85f25dcb8eb63ebed6c36d/1792910165561-24731884-c031-4c3b-af9f-1265b8adc2f9.jpeg",
+            "size": {
+              "$numberInt": "70493"
+            },
+            "mimeType": "image/jpeg"
+          }
+        }
+      ]
+    },
+    {
+      "_id": "6ae37966716c54341579111b",
+      "invoiceNumber": "IN-00254",
+      "attachments": [
+        {
+          "name": "image.png",
+          "url": "https://pub-8f8e5004f2ce4792b759204766030a39.r2.dev/invoices/6a32b0ff0464997e03f1c989/6ae37966716c54341579111b/1793298810997-image.png",
+          "key": "invoices/6a32b0ff0464997e03f1c989/6ae37966716c54341579111b/1793298810997-image.png",
+          "size": {
+            "$numberInt": "82751"
+          },
+          "mimeType": "image/png",
+          "uploadedAt": {
+            "$date": {
+              "$numberLong": "1793298811405"
+            }
+          }
+        }
+      ],
+      "payments": [
+        {
+          "method": "tamara",
+          "amountMinor": {
+            "$numberInt": "225000"
+          },
+          "paidOn": {
+            "$date": {
+              "$numberLong": "1793232000000"
+            }
+          },
+          "reference": "",
+          "notes": "Collected at the close — recorded on approval",
+          "accountName": "Delta Bank",
+          "chargesMinor": {
+            "$numberInt": "0"
+          },
+          "proofUrl": "https://pub-8f8e5004f2ce4792b759204766030a39.r2.dev/enrolment-receipts/6ae234ae9c42cd078916fee0/1793292590525-WhatsApp_Image_2026-10-29_at_8.43.56_PM.jpeg",
+          "proofKey": "enrolment-receipts/6ae234ae9c42cd078916fee0/1793292590525-WhatsApp_Image_2026-10-29_at_8.43.56_PM.jpeg",
+          "bankAccountId": {
+            "$oid": "6a8fe8efb6cbabb71d6b75b1"
+          },
+          "bankTransactionId": {
+            "$oid": "6ae39187716c54341579227d"
+          },
+          "bankChargesTransactionId": null,
+          "bankAmountMinor": {
+            "$numberInt": "225000"
+          },
+          "bankCurrency": "AED",
+          "bankNote": "",
+          "lateEntry": null,
+          "_id": {
+            "$oid": "6ae39187716c543415792279"
+          },
+          "createdAt": {
+            "$date": {
+              "$numberLong": "1793298823566"
+            }
+          },
+          "updatedAt": {
+            "$date": {
+              "$numberLong": "1793298823620"
+            }
+          }
+        }
+      ],
+      "declaredPayments": [
+        {
+          "method": "tamara",
+          "amountMinor": {
+            "$numberInt": "225000"
+          },
+          "paidOn": "2026-10-29",
+          "receipt": {
+            "name": "WhatsApp Image 2026-10-29 at 8.43.56 PM.jpeg",
+            "url": "https://pub-8f8e5004f2ce4792b759204766030a39.r2.dev/enrolment-receipts/6ae234ae9c42cd078916fee0/1793292590525-WhatsApp_Image_2026-10-29_at_8.43.56_PM.jpeg",
+            "key": "enrolment-receipts/6ae234ae9c42cd078916fee0/1793292590525-WhatsApp_Image_2026-10-29_at_8.43.56_PM.jpeg",
+            "size": {
+              "$numberInt": "92160"
+            },
+            "mimeType": "image/jpeg"
+          }
+        }
+      ]
+    }
+  ]
+}

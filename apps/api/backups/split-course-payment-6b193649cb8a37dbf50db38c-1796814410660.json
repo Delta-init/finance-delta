@@ -1,0 +1,226 @@
+{
+  "deposit": {
+    "_id": "6b193649cb8a37dbf50db38c",
+    "organizationId": "6b193647cb8a37dbf50da9c1",
+    "externalId": "6b193649cb8a37dbf50db38a",
+    "status": "approved",
+    "type": "BONUS",
+    "amountOriginal": 10932.25,
+    "amountCurrency": "AED",
+    "coursePayment": {
+      "product": "MSNR",
+      "kind": "full",
+      "withBonus": true,
+      "bonusUsd": 3000,
+      "holdAed": null,
+      "balanceAed": 0,
+      "paidTodayAed": 10932.25,
+      "paidBeforeAed": 0,
+      "price": 3000,
+      "priceCurrency": "USD",
+      "upgradeId": "",
+      "paidOn": "2026-11-30",
+      "inrPerAed": null
+    },
+    "amountMinor": 297882,
+    "currency": "USD",
+    "academy": "",
+    "student": {
+      "id": "6b193649cb8a37dbf50db389",
+      "code": "STU-SPLIT",
+      "name": "Student STU-SPLIT",
+      "email": "stu-split@e2e-course.test",
+      "level": "1",
+      "phone": "+971500000000"
+    },
+    "team": "",
+    "paymentMethod": "INR TRANSFER",
+    "mt5Login": "",
+    "mt5Accounts": [],
+    "screenshotUrl": "https://files.e2e.test/r.png",
+    "payments": [
+      {
+        "method": "INR TRANSFER",
+        "amountMinor": 10000000,
+        "currency": "INR",
+        "receiptUrl": "https://files.e2e.test/a.png",
+        "receiptName": ""
+      },
+      {
+        "method": "INR TRANSFER",
+        "amountMinor": 5000000,
+        "currency": "INR",
+        "receiptUrl": "https://files.e2e.test/b.png",
+        "receiptName": ""
+      },
+      {
+        "method": "INR TRANSFER",
+        "amountMinor": 9000000,
+        "currency": "INR",
+        "receiptUrl": "https://files.e2e.test/c.png",
+        "receiptName": ""
+      },
+      {
+        "method": "Pay by link",
+        "amountMinor": 147700,
+        "currency": "AED",
+        "receiptUrl": "https://files.e2e.test/d.png",
+        "receiptName": ""
+      }
+    ],
+    "notes": "",
+    "requestedAt": "2026-12-09T11:06:49.980Z",
+    "requestedBy": "Cara CS",
+    "requestedByEmail": "",
+    "initiatingMentor": "",
+    "initiatingMentorEmail": "",
+    "primaryMentor": "",
+    "meetingMentor": "",
+    "events": [
+      {
+        "at": "2026-12-09T11:06:49.980Z",
+        "kind": "received",
+        "byName": "Cara CS",
+        "text": "Bonus raised in CS Portal"
+      },
+      {
+        "at": "2026-12-09T11:06:49.983Z",
+        "kind": "approved",
+        "byName": "Asha Accountant",
+        "text": "Approved at USD 2,978.82, transaction TX-SPLIT-1"
+      },
+      {
+        "at": "2026-12-09T11:06:50.020Z",
+        "kind": "recorded",
+        "byName": "",
+        "text": "Invoice made IN-00029 — AED 10,932.25, receipts RCT-00031, RCT-00032, RCT-00033, RCT-00034; AED 0.00 left"
+      },
+      {
+        "at": "2026-12-09T11:06:50.027Z",
+        "kind": "delivered",
+        "byName": "",
+        "text": "Approved in CS Portal"
+      }
+    ],
+    "createdAt": "2026-12-09T11:06:49.981Z",
+    "updatedAt": "2026-12-09T11:06:50.027Z",
+    "__v": 0,
+    "decision": {
+      "decidedById": "6b193647cb8a37dbf50da9c9",
+      "decidedByName": "Asha Accountant",
+      "decidedByEmail": "asha@e2e-course.test",
+      "decidedAt": "2026-12-09T11:06:49.983Z",
+      "approvedAmountMinor": 297882,
+      "transactionId": "TX-SPLIT-1",
+      "paymentMethod": "",
+      "mt5Login": "",
+      "note": ""
+    },
+    "delivery": {
+      "state": "delivered",
+      "attempts": 1,
+      "deliveredAt": "2026-12-09T11:06:50.027Z"
+    },
+    "courseInvoice": {
+      "invoiceId": "6b193649cb8a37dbf50db3a6",
+      "invoiceNumber": "IN-00029",
+      "paymentId": "6b193649cb8a37dbf50db3ae",
+      "receiptNumber": "RCT-00031",
+      "amountMinor": 1093225,
+      "currency": "AED",
+      "created": true,
+      "at": "2026-12-09T11:06:50.020Z",
+      "emailedAt": "2026-12-09T11:06:50.021Z"
+    }
+  },
+  "invoice": {
+    "_id": "6b193649cb8a37dbf50db3a6",
+    "organizationId": "6b193647cb8a37dbf50da9c1",
+    "invoiceNumber": "IN-00029",
+    "customerId": "6b193649cb8a37dbf50db399",
+    "customerName": "Student STU-SPLIT",
+    "salespersonId": "6b193649cb8a37dbf50daf3d",
+    "salespersonName": "Cara CS",
+    "approval": {
+      "state": "not_required"
+    },
+    "external": {
+      "source": "tetra-course",
+      "externalId": "course:6b193649cb8a37dbf50db389:msnr",
+      "flags": []
+    },
+    "reference": "tetra:course:6b193649cb8a37dbf50db38a",
+    "status": "paid",
+    "issueDate": "2026-11-30T00:00:00.000Z",
+    "dueDate": "2026-11-30T00:00:00.000Z",
+    "currency": "AED",
+    "taxInclusive": true,
+    "lineItems": [
+      {
+        "description": "MSNR — course",
+        "quantity": 1,
+        "unitPriceMinor": 1093225,
+        "discountPct": 0,
+        "taxes": [],
+        "lineSubtotalMinor": 1093225,
+        "discountMinor": 0,
+        "taxableMinor": 1093225,
+        "taxTotalMinor": 0,
+        "lineTotalMinor": 1093225,
+        "hsnSac": ""
+      }
+    ],
+    "subtotalMinor": 1093225,
+    "discountTotalMinor": 0,
+    "taxBreakdown": [],
+    "taxTotalMinor": 0,
+    "roundOffMinor": 0,
+    "totalMinor": 1093225,
+    "baseTotalMinor": 1093225,
+    "amountPaidMinor": 1093225,
+    "balanceMinor": 0,
+    "notes": "MSNR course, paid through CS Portal · Student STU-SPLIT",
+    "terms": "",
+    "tagIds": [],
+    "branding": {
+      "logoUrl": "",
+      "primaryColor": "",
+      "footerText": ""
+    },
+    "progress": null,
+    "recurring": null,
+    "locale": "en",
+    "exchangeRate": 1,
+    "lastEmailId": "",
+    "attachments": [],
+    "payments": [
+      {
+        "method": "inr_bank_account",
+        "amountMinor": 1093225,
+        "paidOn": "2026-11-30T00:00:00.000Z",
+        "reference": "TX-SPLIT-1",
+        "notes": "",
+        "accountName": "",
+        "chargesMinor": 0,
+        "proofUrl": "https://files.e2e.test/a.png",
+        "proofKey": "",
+        "externalRef": "tetra:6b193649cb8a37dbf50db38a",
+        "vatFree": true,
+        "bankAccountId": null,
+        "bankTransactionId": null,
+        "bankChargesTransactionId": null,
+        "bankAmountMinor": null,
+        "bankCurrency": "",
+        "bankNote": "",
+        "statementDate": null,
+        "lateEntry": null,
+        "_id": "6b19364acb8a37dbf50db44a",
+        "createdAt": "2026-12-09T11:06:50.075Z",
+        "updatedAt": "2026-12-09T11:06:50.075Z"
+      }
+    ],
+    "createdAt": "2026-12-09T11:06:49.992Z",
+    "updatedAt": "2026-12-09T11:06:50.075Z",
+    "__v": 9
+  }
+}

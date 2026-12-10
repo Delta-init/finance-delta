@@ -1,0 +1,28 @@
+[
+  {
+    "invoiceId": "6ad09b6f531483402283e64b",
+    "organizationId": "6a32b0ff0464997e03f1c989",
+    "payment": {
+      "method": "billexpro",
+      "amountMinor": 225000,
+      "paidOn": "2026-10-13T00:00:00.000Z",
+      "reference": "34567899uy08989",
+      "notes": "Course payment from Tetra Commission · recorded by Ajna Hamza · approved by Super Admin · USD 613.08 as asked",
+      "accountName": "Delta Bank",
+      "chargesMinor": 4830,
+      "proofUrl": "https://api-commission-v2.tetracapitals.com/uploads/1791881047378-a48c52a8-1300-401a-b5b8-43794e2f0c4a.jpeg",
+      "proofKey": "",
+      "externalRef": "tetra:6ace1ab4fb2449b5b7fdf481",
+      "_id": "6ad09b6f531483402283e651",
+      "createdAt": "2026-10-15T09:22:55.827Z",
+      "updatedAt": "2026-10-22T15:31:41.191Z",
+      "receiptNumber": "RCT-00007",
+      "bankAccountId": "6a8fe8efb6cbabb71d6b75b1",
+      "bankAmountMinor": 220170,
+      "bankCurrency": "AED",
+      "bankNote": "",
+      "bankTransactionId": "6ada2c5dd04f8c6338bc24e3",
+      "bankChargesTransactionId": "6ada2c5dd04f8c6338bc24e6"
+    }
+  }
+]

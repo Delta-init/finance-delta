@@ -1,0 +1,31 @@
+{
+ "changed": [
+  {
+   "id": "6adf24221f63f460ff2d000b",
+   "orgId": "6a32b0ff0464997e03f1c989",
+   "expenseNumber": "EXP-00145",
+   "description": "3 × Garbage Bag - BIG SIZE",
+   "totalMinor": 4500,
+   "currency": "AED",
+   "approvedAt": "2026-10-26"
+  },
+  {
+   "id": "6adf24721f63f460ff2d00c2",
+   "orgId": "6a32b0ff0464997e03f1c989",
+   "expenseNumber": "EXP-00146",
+   "description": "3 × Room Freshner",
+   "totalMinor": 2250,
+   "currency": "AED",
+   "approvedAt": "2026-10-26"
+  },
+  {
+   "id": "6adf24c61f63f460ff2d014b",
+   "orgId": "6a32b0ff0464997e03f1c989",
+   "expenseNumber": "EXP-00147",
+   "description": "1 × Sugar",
+   "totalMinor": 1100,
+   "currency": "AED",
+   "approvedAt": "2026-10-26"
+  }
+ ]
+}

@@ -1,0 +1,237 @@
+{
+  "deposit": {
+    "_id": "6b183a04195aa5e6aa136041",
+    "organizationId": "6a32b0ff0464997e03f1c989",
+    "externalId": "6b183a04b5fa944dddd2d613",
+    "status": "approved",
+    "type": "BONUS",
+    "amountOriginal": 31668.75,
+    "amountCurrency": "AED",
+    "coursePayment": {
+      "product": "DGMP",
+      "kind": "partial",
+      "withBonus": true,
+      "bonusUsd": 8333.33,
+      "holdAed": 2031.25,
+      "balanceAed": 20931.25,
+      "paidTodayAed": 31668.75,
+      "paidBeforeAed": 39250,
+      "price": 91850,
+      "priceCurrency": "AED",
+      "upgradeId": "",
+      "paidOn": "2026-12-08",
+      "inrPerAed": null
+    },
+    "amountMinor": 862909,
+    "currency": "USD",
+    "academy": "",
+    "student": {
+      "id": "6ac52c57d06e563a70910416",
+      "code": "STU-4975",
+      "name": "Mohammed Saiful",
+      "email": "sayfulst1@gmail.com",
+      "level": "LEVEL_1",
+      "phone": "0547407734"
+    },
+    "team": "Team Expandables",
+    "paymentMethod": "Card",
+    "mt5Login": "922772",
+    "mt5Accounts": [
+      {
+        "login": "922772",
+        "platform": "MT5"
+      }
+    ],
+    "screenshotUrl": "https://api-commission-v2.tetracapitals.com/uploads/1796749567428-c50b956e-afff-44d5-b6c9-a08fbb37a797.jpeg",
+    "payments": [
+      {
+        "method": "Card",
+        "amountMinor": 825000,
+        "currency": "AED",
+        "receiptUrl": "https://api-commission-v2.tetracapitals.com/uploads/1796749567428-c50b956e-afff-44d5-b6c9-a08fbb37a797.jpeg",
+        "receiptName": "WhatsApp Image 2026-12-08 at 21.04.15.jpeg"
+      },
+      {
+        "method": "USDT",
+        "amountMinor": 2341875,
+        "currency": "AED",
+        "receiptUrl": "https://api-commission-v2.tetracapitals.com/uploads/1796749826548-bcb8f12e-5a2e-4bcf-901c-d36aeb1e8089.jpeg",
+        "receiptName": "WhatsApp Image 2026-12-08 at 21.01.07.jpeg"
+      }
+    ],
+    "notes": "Paid in 2 payments:\n1. Card · AED 8,250.00 · collected 08 Dec 2026 · https://api-commission-v2.tetracapitals.com/uploads/1796749567428-c50b956e-afff-44d5-b6c9-a08fbb37a797.jpeg\n2. USDT · AED 23,418.75 · collected 08 Dec 2026 · https://api-commission-v2.tetracapitals.com/uploads/1796749826548-bcb8f12e-5a2e-4bcf-901c-d36aeb1e8089.jpeg",
+    "requestedAt": "2026-12-08T17:10:28.287Z",
+    "requestedBy": "Alice Antony",
+    "requestedByEmail": "alice.antony@deltainstitutions.com",
+    "initiatingMentor": "Alice Antony",
+    "initiatingMentorEmail": "alice.antony@deltainstitutions.com",
+    "primaryMentor": "Alice Antony",
+    "meetingMentor": "Hafizulla Khan",
+    "events": [
+      {
+        "at": "2026-12-08T17:10:28.525Z",
+        "kind": "received",
+        "byName": "Alice Antony",
+        "text": "Bonus raised in CS Portal"
+      },
+      {
+        "at": "2026-12-08T19:39:26.680Z",
+        "kind": "approved",
+        "byName": "super admin",
+        "text": "Approved at USD 8,629.09, transaction 105648874782478/"
+      },
+      {
+        "at": "2026-12-08T19:39:27.032Z",
+        "kind": "recorded",
+        "byName": "",
+        "text": "Invoice made IN-00687 — AED 31,668.75, receipt RCT-00146; AED 20,931.25 left"
+      },
+      {
+        "at": "2026-12-08T19:39:27.901Z",
+        "kind": "delivered",
+        "byName": "",
+        "text": "Approved in CS Portal"
+      }
+    ],
+    "createdAt": "2026-12-08T17:10:28.542Z",
+    "updatedAt": "2026-12-08T19:39:27.902Z",
+    "__v": 0,
+    "decision": {
+      "decidedById": "6a467479c633462dde766e79",
+      "decidedByName": "super admin",
+      "decidedByEmail": "admin@delta.com",
+      "decidedAt": "2026-12-08T19:39:26.680Z",
+      "approvedAmountMinor": 862909,
+      "transactionId": "105648874782478/",
+      "paymentMethod": "USDT",
+      "mt5Login": "922772",
+      "note": ""
+    },
+    "delivery": {
+      "state": "delivered",
+      "attempts": 1,
+      "deliveredAt": "2026-12-08T19:39:27.901Z"
+    },
+    "courseInvoice": {
+      "invoiceId": "6b185cee3b036dba559dc1a2",
+      "invoiceNumber": "IN-00687",
+      "paymentId": "6b185cee3b036dba559dc1ac",
+      "receiptNumber": "RCT-00146",
+      "amountMinor": 3166875,
+      "currency": "AED",
+      "created": true,
+      "at": "2026-12-08T19:39:27.032Z"
+    }
+  },
+  "invoice": {
+    "_id": "6b185cee3b036dba559dc1a2",
+    "organizationId": "6a32b0ff0464997e03f1c989",
+    "invoiceNumber": "IN-00687",
+    "customerId": "6ac527c4f09953a79ac18f72",
+    "customerName": "Mohammed Saiful",
+    "salespersonId": "6a929102c295a8046b47c7cf",
+    "salespersonName": "Alice Antony",
+    "approval": {
+      "state": "not_required"
+    },
+    "external": {
+      "source": "tetra-course",
+      "externalId": "course:6ac52c57d06e563a70910416:dgmp#2",
+      "flags": []
+    },
+    "reference": "tetra:course:6b183a04b5fa944dddd2d613",
+    "status": "partial",
+    "issueDate": "2026-12-08T00:00:00.000Z",
+    "dueDate": "2026-12-08T00:00:00.000Z",
+    "currency": "AED",
+    "taxInclusive": true,
+    "lineItems": [
+      {
+        "description": "DGMP — course",
+        "quantity": 1,
+        "unitPriceMinor": 5260000,
+        "discountPct": 0,
+        "taxes": [
+          {
+            "code": "VAT",
+            "rate": 5,
+            "amountMinor": 250476
+          }
+        ],
+        "lineSubtotalMinor": 5260000,
+        "discountMinor": 0,
+        "taxableMinor": 5009524,
+        "taxTotalMinor": 250476,
+        "lineTotalMinor": 5260000,
+        "hsnSac": ""
+      }
+    ],
+    "subtotalMinor": 5009524,
+    "discountTotalMinor": 0,
+    "taxBreakdown": [
+      {
+        "code": "VAT",
+        "amountMinor": 250476
+      }
+    ],
+    "taxTotalMinor": 250476,
+    "roundOffMinor": 0,
+    "totalMinor": 5260000,
+    "baseTotalMinor": 5260000,
+    "amountPaidMinor": 3166875,
+    "balanceMinor": 2093125,
+    "notes": "DGMP course, paid through CS Portal · Student STU-4975 · AED 39,250.00 paid before, not on this invoice",
+    "terms": "",
+    "tagIds": [],
+    "branding": {
+      "logoUrl": "https://deltaaiacademy.ai/_next/image?url=%2Fbrand%2Fdelta-wordmark.png&w=3840&q=75",
+      "primaryColor": "",
+      "footerText": "*We regret to inform you that we do not offer refunds on our products/services."
+    },
+    "progress": null,
+    "recurring": null,
+    "locale": "en",
+    "exchangeRate": 1,
+    "lastEmailId": "",
+    "attachments": [],
+    "payments": [
+      {
+        "method": "crypto",
+        "amountMinor": 3166875,
+        "paidOn": "2026-12-08T00:00:00.000Z",
+        "reference": "105648874782478/",
+        "notes": "Course payment from CS Portal · recorded by Alice Antony · approved by super admin · USD 8,629.09 as asked",
+        "accountName": "DELTA LEDGER",
+        "chargesMinor": 0,
+        "proofUrl": "https://api-commission-v2.tetracapitals.com/uploads/1796749567428-c50b956e-afff-44d5-b6c9-a08fbb37a797.jpeg",
+        "proofKey": "",
+        "externalRef": "tetra:6b183a04b5fa944dddd2d613",
+        "bankAccountId": "6b184acf3b036dba559d9811",
+        "bankTransactionId": null,
+        "bankChargesTransactionId": null,
+        "bankAmountMinor": null,
+        "bankCurrency": "USD",
+        "bankNote": "DELTA LEDGER is in USD — give the amount received in USD to put it in the account",
+        "statementDate": null,
+        "lateEntry": null,
+        "_id": "6b185cee3b036dba559dc1ac",
+        "taxInvoice": {
+          "number": "TI-00114",
+          "netMinor": 3016072,
+          "taxMinor": 150803,
+          "issuedAt": "2026-12-08T19:39:26.909Z",
+          "emailedAt": "2026-12-08T19:39:30.537Z"
+        },
+        "createdAt": "2026-12-08T19:39:26.912Z",
+        "updatedAt": "2026-12-08T19:39:30.537Z",
+        "receiptNumber": "RCT-00146"
+      }
+    ],
+    "createdAt": "2026-12-08T19:39:26.862Z",
+    "updatedAt": "2026-12-08T19:39:30.537Z",
+    "__v": 1,
+    "proforma": {
+      "at": "2026-12-08T19:39:26.872Z"
+    }
+  }
+}

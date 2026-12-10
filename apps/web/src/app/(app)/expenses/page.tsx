@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Plus, Search, ReceiptText, X, Repeat, PauseCircle, Pencil, Trash2, Tag, Filter, Upload, Stamp } from "lucide-react";
-import { type Expense, EXPENSE_PAYMENT_STATUS_LABELS, expensePaymentMethodSchema, paymentMethodLabel } from "@delta/shared";
+import { type Expense, EXPENSE_PAYMENT_STATUS_LABELS, EXPENSE_REFUND_STATUS_LABELS, expensePaymentMethodSchema, paymentMethodLabel } from "@delta/shared";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -75,6 +75,9 @@ const EXPENSE_EXPORT_COLUMNS: ExportColumn<Expense>[] = [
   // Paid on payment vouchers (2026-12-10): which, and what is still owed while it is paid only in part.
   { header: "Vouchers", value: (e) => (e.voucherPayments ?? []).map((p) => p.voucherNumber).join(", ") },
   { header: "Still owed", value: (e) => (e.partPaid ? e.partPaid.leftMinor / 100 : "") },
+  // Cancelled after payment (2026-12-10): how far its refund has come, and what the vendor still owes back.
+  { header: "Refund", value: (e) => (e.cancellation ? EXPENSE_REFUND_STATUS_LABELS[e.cancellation.status] : e.cancels ? `Reversal of ${e.cancels.number}` : "") },
+  { header: "Owed back", value: (e) => (e.cancellation ? e.cancellation.leftMinor / 100 : "") },
   { header: "Bill", value: (e) => e.bill?.number ?? "" },
   { header: "Currency", value: (e) => e.currency },
   { header: "Total", value: (e) => e.totalMinor / 100 },
@@ -163,8 +166,10 @@ export default function ExpensesPage() {
     ...t.baseParams,
     status: status === "all" ? undefined : status,
     // "Part paid" (2026-12-10) is its own question: a payment voucher paid some of it, not all.
-    paymentStatus: payment === "all" || payment === "part_paid" ? undefined : payment,
+    paymentStatus: payment === "all" || payment === "part_paid" || payment === "refund_due" || payment === "cancelled" ? undefined : payment,
     partPaid: payment === "part_paid" ? "true" : undefined,
+    // Cancelled after payment (2026-12-10): money still owed back by the vendor, or every cancelled purchase.
+    refund: payment === "refund_due" ? "due" : payment === "cancelled" ? "any" : undefined,
     category: category === "all" ? undefined : category,
     subcategory: category === "all" || subcategory === "all" ? undefined : subcategory,
     isRecurring: recurring === "all" ? undefined : recurring === "recurring" ? "true" : "false",
@@ -317,6 +322,14 @@ export default function ExpensesPage() {
             {EXPENSE_PAYMENT_STATUS_LABELS[e.paymentStatus] ?? e.paymentStatus}
           </Badge>
           {/* A payment voucher paid some of it (2026-12-10). */}
+          {/* Its purchase was cancelled after it was paid (2026-12-10) — or it is the reversal of one. */}
+          {e.cancellation && (
+            <span className="text-xs font-medium text-warning">
+              {EXPENSE_REFUND_STATUS_LABELS[e.cancellation.status]}
+              {e.cancellation.leftMinor > 0 && <> · <MoneyDisplay minor={e.cancellation.leftMinor} currency={e.currency} /> owed back</>}
+            </span>
+          )}
+          {e.cancels && <span className="text-xs text-foreground-muted">Reversal of {e.cancels.number}</span>}
           {e.partPaid && (
             <span className="text-xs font-medium text-primary">
               Part paid · <MoneyDisplay minor={e.partPaid.leftMinor} currency={e.currency} /> left
@@ -458,6 +471,8 @@ export default function ExpensesPage() {
               <SelectItem key={k} value={k}>{v}</SelectItem>
             ))}
             <SelectItem value="part_paid">Part paid</SelectItem>
+            <SelectItem value="refund_due">Refund due</SelectItem>
+            <SelectItem value="cancelled">Cancelled purchases</SelectItem>
           </SelectContent>
         </Select>
 

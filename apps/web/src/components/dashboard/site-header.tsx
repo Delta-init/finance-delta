@@ -121,6 +121,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   vendors: "Vendors",
   expenses: "Expenses",
   "payment-vouchers": "Payment vouchers",
+  "refund-vouchers": "Refund vouchers",
   banking: "Banking",
   import: "Import",
   reconcile: "Reconcile",

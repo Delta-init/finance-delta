@@ -184,6 +184,7 @@ function toDTO(doc: ExpenseDoc): ExpenseDTO {
     ...sourceView(doc),
     awaitingPayment: awaitingPayment(doc),
     ...voucherView(doc),
+    ...cancellationView(doc),
     createdAt: doc.createdAt.toISOString(),
   };
 }
@@ -224,8 +225,62 @@ function voucherView(doc: unknown): { partPaid?: ExpenseDTO["partPaid"]; voucher
   };
 }
 
+/* ── Cancelled after it was paid (2026-12-10, refund-voucher.service.ts) ───────────────────────────────────── */
+
+interface CancellationEntry {
+  cancelledOn: Date; reason: string; byName?: string; reversalId?: unknown; reversalNumber?: string; refundableMinor: number;
+}
+interface RefundEntry { voucherId: unknown; voucherNumber: string; amountMinor: number; receivedOn: Date; paymentMethod?: string; accountName?: string; reference?: string }
+const cancellationOf = (doc: unknown) => ((doc as { cancellation?: CancellationEntry | null }).cancellation ?? null) as CancellationEntry | null;
+/** Whether it is a paid purchase that was cancelled — the vendor owes its money back, or has sent it. */
+export const isCancelledPurchase = (doc: unknown): boolean => Boolean(cancellationOf(doc));
+/** Whether it is the reversal of a cancelled purchase: made, and unmade, only from that purchase. */
+export const isCancellationReversal = (doc: unknown): boolean => (doc as { source?: { kind?: string } }).source?.kind === "cancellation";
+
+/** What a cancelled purchase shows, and what its reversal shows of it. */
+function cancellationView(doc: unknown): Pick<ExpenseDTO, "cancellation" | "refunds" | "cancels"> {
+  const d = doc as { source?: { kind?: string; key?: string }; expenseNumber?: string; refunds?: RefundEntry[] | null };
+  if (isCancellationReversal(doc)) {
+    return { cancels: { id: String(d.source?.key ?? "").replace(/^cancel:/, ""), number: String(d.expenseNumber ?? "").replace(/-C\d*$/, "") } };
+  }
+  const c = cancellationOf(doc);
+  if (!c) return {};
+  const refunds = (d.refunds ?? []) as RefundEntry[];
+  const refunded = refunds.reduce((n, r) => n + (Number(r.amountMinor) || 0), 0);
+  const refundable = Number(c.refundableMinor) || 0;
+  return {
+    cancellation: {
+      cancelledOn: dateOnly(new Date(c.cancelledOn)), reason: c.reason, byName: c.byName ?? "",
+      ...(c.reversalId ? { reversal: { id: String(c.reversalId), number: c.reversalNumber ?? "" } } : {}),
+      refundableMinor: refundable, refundedMinor: refunded, leftMinor: Math.max(0, refundable - refunded),
+      status: refunded <= 0 ? "refund_pending" : refunded >= refundable ? "fully_refunded" : "partially_refunded",
+    },
+    ...(refunds.length
+      ? {
+          refunds: [...refunds]
+            .sort((a, b) => new Date(a.receivedOn).getTime() - new Date(b.receivedOn).getTime())
+            .map((r) => ({
+              voucherId: String(r.voucherId), voucherNumber: r.voucherNumber, amountMinor: Number(r.amountMinor) || 0, receivedOn: dateOnly(new Date(r.receivedOn)),
+              ...(r.paymentMethod ? { paymentMethod: r.paymentMethod } : {}), ...(r.accountName ? { accountName: r.accountName } : {}),
+              ...(r.reference ? { reference: r.reference } : {}),
+            })),
+        }
+      : {}),
+  };
+}
+
+/**
+ * Refused on a cancelled purchase: its payment stands as the record of money that did leave, so it is not voided,
+ * deleted, marked unpaid or given another amount — the cancellation is undone first (and that, only with no refund on it).
+ */
+export function refuseCancelled(doc: unknown, what: string): void {
+  if (!isCancelledPurchase(doc)) return;
+  throw new AppError("CONFLICT", `${(doc as { expenseNumber?: string }).expenseNumber ?? "This expense"} is a cancelled purchase waiting for its refund — it can't be ${what}. Undo the cancellation first.`);
+}
+
 /** Refused while a payment voucher stands on it: what it paid is the voucher's, undone by voiding the voucher. */
 function refuseVoucherPaid(doc: unknown, what: string): void {
+  refuseCancelled(doc, what);
   const entries = voucherEntries(doc);
   if (!entries.length) return;
   const numbers = [...new Set(entries.map((v) => v.voucherNumber))];
@@ -315,6 +370,11 @@ async function refusePayrollExpense(orgId: string, doc: unknown, what: string): 
 }
 
 function refuseBillExpense(doc: unknown): void {
+  // The reversal of a cancelled purchase (2026-12-10): it goes with the cancellation.
+  if (isCancellationReversal(doc)) {
+    const number = String((doc as { expenseNumber?: string }).expenseNumber ?? "This expense");
+    throw new AppError("CONFLICT", `${number} takes the cancelled purchase ${number.replace(/-C\d*$/, "")} out of spending — undo the cancellation there to change it.`);
+  }
   const bill = billOfExpense(doc);
   if (bill) throw new AppError("CONFLICT", `${(doc as { expenseNumber?: string }).expenseNumber ?? "This expense"} comes from bill ${bill.billNumber} — change it on the bill.`);
   // A PSP settlement's fee (2026-11-06): it goes with the settlement.
@@ -395,6 +455,9 @@ async function expenseListFilter(orgId: string, query: ExpenseQuery, scope: Scop
   }
   // Paid in part on a payment voucher, the rest still owed (2026-12-10).
   if (query.partPaid) and.push({ paidOn: null, paidMinor: { $gt: 0 } });
+  // Cancelled after payment (2026-12-10): every one, or those whose money has not all come back.
+  if (query.refund === "any") and.push({ cancellation: { $ne: null } });
+  else if (query.refund === "due") and.push({ cancellation: { $ne: null }, $expr: { $gt: ["$cancellation.refundableMinor", { $ifNull: ["$refundedMinor", 0] }] } });
 
   // Applied after the caller's own filters, and not from `query`, so asking
   // for somebody else's expenses narrows the result to nothing instead of
@@ -832,6 +895,9 @@ export async function updateExpense(
     await refusePayrollExpense(orgId, doc, "given another amount, date, method or account");
   }
   // …and what a voucher paid against stands (2026-12-10): another amount or currency after the voucher is voided.
+  if (isCancelledPurchase(doc) && doc.isModified(["amountMinor", "taxPct", "taxMinor", "totalMinor", "currency", "category", "subcategory", "departmentId"])) {
+    refuseCancelled(doc, "given another amount, category or department");
+  }
   if (onVoucher(doc) && doc.isModified(["amountMinor", "taxPct", "taxMinor", "totalMinor", "currency"])) {
     refuseVoucherPaid(doc, "given another amount or currency");
   }
@@ -1011,6 +1077,7 @@ export async function deleteExpense(
 export async function removeExpense(orgId: string, id: string): Promise<string> {
   const doc = await Expense.findOne({ _id: id, organizationId: orgId });
   if (!doc) throw new AppError("NOT_FOUND", "Expense not found");
+  if (isCancellationReversal(doc)) refuseBillExpense(doc);
   refuseVoucherPaid(doc, "deleted");
   // Its line in the bank goes with it — not once a bank statement was reconciled against it.
   const line = (doc as unknown as { bankTransactionId?: unknown }).bankTransactionId;

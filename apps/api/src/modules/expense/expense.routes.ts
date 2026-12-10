@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { createExpenseSchema, updateExpenseSchema, rejectExpenseSchema, markExpensePaidSchema, setExpenseStatementDateSchema, recordProcurementPaymentSchema, expenseImportSchema } from "@delta/shared";
+import { createExpenseSchema, updateExpenseSchema, rejectExpenseSchema, markExpensePaidSchema, setExpenseStatementDateSchema, recordProcurementPaymentSchema, expenseImportSchema, cancelPurchaseSchema } from "@delta/shared";
 import { authenticate } from "../../middleware/auth";
 import { requireAnyPermission, requirePermission } from "../../middleware/rbac";
 import { validateBody } from "../../middleware/validate";
@@ -44,6 +44,9 @@ router.delete(
 router.post("/:id/approve", requirePermission("expense:approve"), c.approve);
 router.post("/:id/reject", requirePermission("expense:approve"), validateBody(rejectExpenseSchema), c.reject);
 router.post("/:id/void", requirePermission("expense:delete"), c.voidExpense);
+// A purchase cancelled after it was paid (2026-12-10, refund-voucher.service.ts): decided by those who approve expenses.
+router.post("/:id/cancel-purchase", requirePermission("expense:approve"), validateBody(cancelPurchaseSchema), c.cancelPurchase);
+router.post("/:id/undo-cancellation", requirePermission("expense:approve"), c.undoCancellation);
 // Removing one outright (2026-10-16) — the same right as voiding it.
 router.delete("/:id", requirePermission("expense:delete"), c.remove);
 // Settling a claim is updating it, not approving it: the approver decides

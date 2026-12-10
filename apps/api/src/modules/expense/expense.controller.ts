@@ -92,6 +92,16 @@ export const voidExpense = asyncHandler(async (req, res) => {
   ok(res, await svc.voidExpense(org(req), req.params.id!));
 });
 
+/** A purchase cancelled after it was paid, and that taken back (2026-12-10, refund-voucher.service.ts). */
+export const cancelPurchase = asyncHandler(async (req, res) => {
+  const { cancelPurchase: cancel } = await import("../refund-voucher/refund-voucher.service");
+  ok(res, await cancel(org(req), req.params.id!, req.body, req.auth!.userId));
+});
+export const undoCancellation = asyncHandler(async (req, res) => {
+  const { undoCancellation: undo } = await import("../refund-voucher/refund-voucher.service");
+  ok(res, await undo(org(req), req.params.id!));
+});
+
 export const markPaid = asyncHandler(async (req, res) => {
   ok(res, await svc.markExpensePaid(org(req), req.params.id!, req.body, { reference: true }));
 });

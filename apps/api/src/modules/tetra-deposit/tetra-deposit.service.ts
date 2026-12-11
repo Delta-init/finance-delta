@@ -558,6 +558,21 @@ export async function getTetraDeposit(organizationId: string, id: string): Promi
   return tetraDepositDTO(row, true);
 }
 
+/**
+ * The CS Portal requests behind one invoice (the user, 2026-12-11: a request opens its invoice, which shows the
+ * request's details): those it made or paid — a course payment's or upgrade's invoice, or the invoice a balance
+ * payment paid — oldest first, deleted ones included. Empty for an invoice no request touched.
+ */
+export async function listTetraDepositsOnInvoice(organizationId: string, invoiceId: string): Promise<TetraDeposit[]> {
+  if (!Types.ObjectId.isValid(invoiceId)) return [];
+  const id = new Types.ObjectId(invoiceId);
+  const rows = await TetraDepositModel.find({
+    organizationId: new Types.ObjectId(organizationId),
+    $or: [{ "courseInvoice.invoiceId": id }, { "enrolmentPayment.invoiceId": id }],
+  }).sort({ requestedAt: 1, _id: 1 }).limit(50).lean();
+  return rows.map((r) => tetraDepositDTO(r, true));
+}
+
 /* ── Deleted by hand ─────────────────────────────────────────────────────── */
 
 /** CS Portal's own funding requests (its funding_transactions) — the ones it deletes when they are deleted here. */

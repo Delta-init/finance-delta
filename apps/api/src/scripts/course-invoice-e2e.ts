@@ -178,6 +178,11 @@ const b4 = await arrive({ type: "BONUS", amountMinor: 27_248, currency: "USD", s
 const ab4 = await approve(b4.id, 27_248);
 const after4 = await row(b4.id);
 check("it goes on the CRM's Delta Wave Theory invoice — no new one", String(after4?.courseInvoice?.invoiceId) === dwt.id && after4?.courseInvoice?.created === false, j(after4?.courseInvoice));
+// The invoice's page lists the requests behind it (2026-12-11): this one, on the CRM's invoice; none on another.
+const onDwt = await svc.listTetraDepositsOnInvoice(ORG, dwt.id);
+check("the requests on an invoice: this course payment, with its receipt and history", onDwt.length === 1 && onDwt[0]!.id === b4.id && !!onDwt[0]!.courseInvoice?.receiptNumber && (onDwt[0]!.events?.length ?? 0) > 0, j(onDwt.map((d) => d.id)));
+check("…none on an invoice no request touched, nor for another organization's or a bad id", (await svc.listTetraDepositsOnInvoice(ORG, bundle.id)).length === 0
+  && (await svc.listTetraDepositsOnInvoice(String(new (await import("mongoose")).Types.ObjectId()), dwt.id)).length === 0 && (await svc.listTetraDepositsOnInvoice(ORG, "nope")).length === 0);
 check("…the bundle (MBT + DWT) is left alone", (await Invoice.findById(bundle.id).lean<any>())?.amountPaidMinor === 0);
 check("…the accountant is told it was recorded on that invoice", ab4.message?.includes(`recorded on invoice ${dwt.invoiceNumber}`) ?? false, ab4.message);
 const b5 = await arrive({ type: "BONUS", amountMinor: 54_496, currency: "USD", student: s3, coursePayment: { product: "MBT", kind: "partial", withBonus: true, paidTodayAed: 2000, balanceAed: 250 } });

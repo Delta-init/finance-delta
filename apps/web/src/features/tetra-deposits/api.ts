@@ -41,6 +41,16 @@ export function useTetraDeposit(id: string | null) {
   });
 }
 
+/** The CS Portal requests behind one invoice — shown on its page (2026-12-11). */
+export function useTetraDepositsOnInvoice(invoiceId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: [...KEY, "on-invoice", invoiceId],
+    queryFn: () => api.get<TetraDeposit[]>(`tetra-deposits/on-invoice/${invoiceId}`),
+    enabled: !!invoiceId && enabled,
+    retry: false,
+  });
+}
+
 function invalidate(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: KEY });
   // What is waiting changed: the sidebar counts and the pop-up read that.

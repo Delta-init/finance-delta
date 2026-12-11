@@ -208,6 +208,8 @@ const payrollPaymentSchema = new Schema(
     currency: { type: String },
 
     amountMinor: { type: Number, required: true },
+    /** The bank's charges on the transfer (2026-12-11) — a Bank Charges expense paid with it. */
+    chargesMinor: { type: Number, default: 0 },
     allocations: {
       type: [
         new Schema(
@@ -236,6 +238,8 @@ const payrollPaymentSchema = new Schema(
 
     /** The expense this payment posted, so payroll reaches the P&L. */
     expenseId: { type: Schema.Types.ObjectId, ref: "Expense", default: null },
+    /** The Bank Charges expense carrying its charges (2026-12-11), when it has any. */
+    chargeExpenseId: { type: Schema.Types.ObjectId, ref: "Expense", default: null },
 
     reversedAt: { type: Date, default: null },
     reversalReason: { type: String, default: "" },

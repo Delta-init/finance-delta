@@ -63,6 +63,8 @@ const formSchema = z.object({
   bankAccountId: z.string().default(NO_ACCOUNT),
   paymentMethod: z.enum(["bank_transfer", "cash", "cheque", "card", "online"]).optional(),
   reference: z.string().optional(),
+  /** The bank's charges on its payment (2026-12-11) — optional, offered once it is paid. */
+  chargesDisplay: z.string().optional(),
   /** The day the bank statement shows it, on an edit of a paid one (2026-11-07); "" for none. */
   statementDate: z.string().optional(),
   /** Its paid day, only to decide whether the statement date is offered. */
@@ -230,6 +232,8 @@ export function ExpenseForm({ mode, expenseId, initialValues }: ExpenseFormProps
   const [paidOnTyped, setPaidOnTyped] = useState("");
   const needsApproval = watch("requiresApproval");
   const offersPaidNow = !isEdit && !!pickedAccount && !needsApproval;
+  // The bank's charges (2026-12-11): only on a paid one — or one being saved as paid.
+  const offersCharges = isEdit ? !!initialValues?.paidOn : offersPaidNow && paidNow;
   // The bank statement's day for it (2026-11-07): on an edit of one paid from an account that sends statements.
   const offersStatementDate = isEdit && !!initialValues?.paidOn && !!pickedAccount && pickedAccount.accountType !== "petty_cash";
   const paidOn = paidOnTyped || watch("expenseDate");
@@ -303,6 +307,7 @@ export function ExpenseForm({ mode, expenseId, initialValues }: ExpenseFormProps
       notes: values.notes ?? "",
       ...(lateDate.late ? { lateReason: lateReason.trim() } : {}),
       ...(offersPaidNow && paidNow && paidOn ? { paidOn } : {}),
+      ...(offersCharges ? { chargesMinor: Math.max(0, Math.round((Number(values.chargesDisplay) || 0) * 100)) } : {}),
     };
 
     try {
@@ -595,6 +600,13 @@ export function ExpenseForm({ mode, expenseId, initialValues }: ExpenseFormProps
             <Label>Reference</Label>
             <Input {...register("reference")} placeholder="Receipt #, invoice #, etc." />
           </div>
+          {offersCharges && (
+            <div className="space-y-1.5">
+              <Label htmlFor="expense-charges">Charges <span className="font-normal text-foreground-muted">(optional)</span></Label>
+              <Input id="expense-charges" type="number" min="0" step="0.01" placeholder="0.00" {...register("chargesDisplay")} />
+              <p className="text-xs text-foreground-muted">What the bank took on top of the payment — recorded as a Bank Charges expense, paid from the same account. Clear it to remove them.</p>
+            </div>
+          )}
           {offersStatementDate && (
             <div className="space-y-1.5">
               <Label htmlFor="expense-statement-date">Statement date</Label>

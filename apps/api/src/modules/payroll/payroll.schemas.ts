@@ -46,6 +46,8 @@ export const payRunSchema = z
     bankAccountId: objectId,
     method: z.enum(["bank_transfer", "cash", "cheque", "card", "online"]),
     paidOn: z.string().min(1),
+    /** The bank's charges on the transfer (2026-12-11): a Bank Charges expense paid with it. */
+    chargesMinor: z.coerce.number().int().min(0).max(100_000_000).optional(),
     reference: z.string().trim().max(120).optional(),
   })
   .superRefine((v, ctx) => {

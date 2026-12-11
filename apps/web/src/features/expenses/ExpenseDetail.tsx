@@ -120,8 +120,12 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
   const [paidAmount, setPaidAmount] = useState("");
   // Its bank or cheque reference (2026-11-18): required unless it was paid in cash.
   const [payRef, setPayRef] = useState("");
+  // The bank's charges on it (2026-12-11), on top — optional.
+  const [payCharges, setPayCharges] = useState("");
+  const chargesMinor = Math.max(0, Math.round((Number(payCharges) || 0) * 100));
   function openPay() {
     setReceipt(null);
+    setPayCharges(expense?.chargesMinor ? (expense.chargesMinor / 100).toFixed(2) : "");
     setPayRef(expense?.reference ?? "");
     setPaidAmount(expense ? (expense.totalMinor / 100).toFixed(2) : "");
     const id = expense?.bankAccountId || (expense?.paymentMethod ? org?.paymentAccounts?.[expense.paymentMethod] ?? "" : "");
@@ -172,7 +176,9 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
   // update permission rather than the approver's. Decided-against claims have
   // nothing to settle.
   // A bill's own expense (2026-10-23) follows its bill: nothing is done to it here.
-  const fromBill = expense.bill ?? null;
+  // The bank's charges on a payment (2026-12-11) are that payment's: changed or cleared only there — so, like a bill's.
+  const fromBill = expense.bill ?? (expense.chargedOn ? { id: "", number: "" } : null);
+  const chargedOn = expense.chargedOn ?? null;
   // A cancelled purchase, its reversal, or what the vendor kept: voided, deleted and unpaid only through the cancellation.
   const refundOwned = Boolean(expense.cancellation || expense.cancels || expense.chargeOf);
   // Cancelled while only part paid: its "paid" day is the cancellation's, so it is shown as cancelled, not paid.
@@ -225,10 +231,17 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
             )}
           </div>
           <p className="text-sm text-foreground-muted">{expense.description}</p>
-          {fromBill && (
+          {chargedOn && (
+            <p className="mt-1 text-xs text-foreground-muted">
+              The bank&apos;s charges on{" "}
+              <Link href={chargedOn.kind === "payroll" ? `/payroll/runs/${chargedOn.id}` : `/expenses/${chargedOn.id}`} className="font-medium text-primary hover:underline">{chargedOn.number}</Link>
+              {" "}— change or clear them on that payment.
+            </p>
+          )}
+          {expense.bill && (
             <p className="mt-1 text-xs text-foreground-muted">
               From bill{" "}
-              <Link href={`/bills/${fromBill.id}`} className="font-medium text-primary hover:underline">{fromBill.number}</Link>
+              <Link href={`/bills/${expense.bill.id}`} className="font-medium text-primary hover:underline">{expense.bill.number}</Link>
               {" "}— it follows the bill: change, pay or void it there.
             </p>
           )}
@@ -558,6 +571,18 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
               </div>
             )}
 
+            {(expense.chargesMinor ?? 0) > 0 && (
+              <div>
+                <p className="text-xs text-foreground-muted">Bank charges</p>
+                <p className="text-sm font-medium mt-0.5">
+                  {formatMoney(expense.chargesMinor ?? 0, expense.currency)}
+                  {expense.paymentCharge ? (
+                    <> · <Link href={`/expenses/${expense.paymentCharge.id}`} className="text-primary hover:underline">{expense.paymentCharge.number}</Link></>
+                  ) : expense.paidOn ? null : <span className="font-normal text-foreground-muted"> · recorded once it is paid</span>}
+                </p>
+              </div>
+            )}
+
             {(expense.projectName || expense.department || expense.costCentre || expense.salesperson) && (
               <div className="border-t border-border pt-3 space-y-2">
                 {expense.projectName && (
@@ -669,6 +694,11 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
             <Input id="pay-reference" value={payRef} maxLength={120} placeholder="Bank or cheque reference" onChange={(e) => setPayRef(e.target.value)} />
           </div>
           <div className="space-y-1.5">
+            <Label htmlFor="pay-charges">Charges <span className="font-normal text-foreground-muted">(optional, {expense.currency})</span></Label>
+            <Input id="pay-charges" type="number" min="0" step="0.01" placeholder="0.00" value={payCharges} onChange={(e) => setPayCharges(e.target.value)} />
+            <p className="text-xs text-foreground-muted">What the bank took on top — recorded as a Bank Charges expense, paid from the same account.</p>
+          </div>
+          <div className="space-y-1.5">
             <Label>Paid from</Label>
             <Select value={payAccount} onValueChange={setPayAccount}>
               <SelectTrigger><SelectValue /></SelectTrigger>
@@ -695,6 +725,7 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
                       bankAccountId: payAccount === "__none__" ? "" : payAccount,
                       reference: payRef.trim(),
                       amountMinor: Math.round(Number(paidAmount) * 100),
+                      chargesMinor,
                     });
                     toast.success(`${expense.expenseNumber} paid`);
                     setPayOpen(false);
@@ -710,7 +741,7 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
                 loading={markPaid.isPending}
                 disabled={!paidOn || (referenceNeeded(expense.paymentMethod) && !payRef.trim())}
                 onClick={async () => {
-                  await handleAction(() => markPaid.mutateAsync({ paidOn, bankAccountId: payAccount === "__none__" ? "" : payAccount, reference: payRef.trim() }), "Marked as paid");
+                  await handleAction(() => markPaid.mutateAsync({ paidOn, bankAccountId: payAccount === "__none__" ? "" : payAccount, reference: payRef.trim(), chargesMinor }), "Marked as paid");
                   setPayOpen(false);
                 }}
               >

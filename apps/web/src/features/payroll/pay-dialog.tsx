@@ -46,6 +46,8 @@ interface Draft {
   bankAccountId: string;
   paidOn: string;
   reference: string;
+  /** The bank's charges on this transfer (2026-12-11), typed — optional. */
+  charges: string;
   ids: string[];
   /** What was typed as a person's amount in this payment (2026-11-03). None: they take the rest of their pay here. */
   amounts: Record<string, string>;
@@ -58,7 +60,7 @@ interface Draft {
 
 let nextKey = 1;
 const draft = (ids: string[], method: PayPayload["method"] = "bank_transfer"): Draft => ({
-  key: nextKey++, method, bankAccountId: "", paidOn: today(), reference: "", ids, amounts: {}, state: "draft",
+  key: nextKey++, method, bankAccountId: "", paidOn: today(), reference: "", charges: "", ids, amounts: {}, state: "draft",
 });
 const without = (d: Draft, ids: string[]): Draft => ({
   ...d,
@@ -271,6 +273,7 @@ export function PayDialog({
         await payOne({
           ...(parts ? { amounts: people } : { lineIds: people.map((x) => x.lineId) }),
           bankAccountId: d.bankAccountId, method: d.method, paidOn: d.paidOn, reference: d.reference.trim() || undefined,
+          ...(Number(d.charges) > 0 ? { chargesMinor: Math.round(Number(d.charges) * 100) } : {}),
         });
         setDrafts((ds) => ds.map((x, j) => (j === i ? { ...x, state: "done", recordedMinor: amount, recordedCount: people.length } : x)));
       } catch (e) {
@@ -427,6 +430,16 @@ export function PayDialog({
                         onChange={(e) => set(active, { reference: e.target.value })}
                         placeholder={cur.method === "bank_transfer" ? "WPS batch or transfer id" : "Voucher or cheque number"}
                         maxLength={120}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor={`pay-charges-${cur.key}`}>Charges <span className="font-normal text-foreground-muted">(optional)</span></Label>
+                      <Input
+                        id={`pay-charges-${cur.key}`}
+                        type="number" min="0" step="0.01" placeholder="0.00"
+                        value={cur.charges}
+                        onChange={(e) => set(active, { charges: e.target.value })}
+                        title="What the bank took on top — recorded as a Bank Charges expense, paid from the same account"
                       />
                     </div>
                   </div>

@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Coins, Search, Trash2, X } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Coins, Info, Search, Trash2, X } from "lucide-react";
 import type { TetraDeposit, TetraDepositListStatus } from "@delta/shared";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
@@ -87,6 +88,9 @@ const dayAfter = (day: string) => {
   return next.toISOString();
 };
 
+/** The invoice a request made or paid (a course payment's, an upgrade's, or the one a balance payment paid) — none while it is undecided. */
+const invoiceOf = (d: TetraDeposit): string => d.courseInvoice?.invoiceId || d.enrolmentPayment?.invoiceId || "";
+
 export default function TetraDepositsPage() {
   const { can, ready } = useCan();
   // Read by whoever decides them and whoever deletes them (a Manager, 2026-11-12); Delete only for the second.
@@ -99,6 +103,7 @@ export default function TetraDepositsPage() {
   const [dateTo, setDateTo] = useUrlParam("to", "");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
+  const router = useRouter();
   const [deleting, setDeleting] = useState<TetraDeposit | null>(null);
 
   const filters = {
@@ -224,12 +229,23 @@ export default function TetraDepositsPage() {
       header: "",
       align: "right",
       // Delete (2026-10-28): not one still on its way to CS Portal. A pending deposit or bonus too (2026-11-12) — CS Portal deletes it.
-      cell: (d) => mayDelete && canDelete(d) ? (
-        <Button type="button" size="icon" variant="ghost" className="h-8 w-8 text-foreground-muted hover:text-danger" aria-label={`Delete ${d.student.name}'s`}
-          onClick={(e) => { e.stopPropagation(); setDeleting(d); }}>
-          <Trash2 className="h-4 w-4" />
-        </Button>
-      ) : null,
+      cell: (d) => (
+        <div className="flex items-center justify-end gap-1">
+          {/* A row with an invoice opens it (2026-12-11); its details stay a click away here. */}
+          {invoiceOf(d) && (
+            <Button type="button" size="icon" variant="ghost" className="h-8 w-8 text-foreground-muted" aria-label={`${d.student.name}'s request details`} title="Details here, without opening the invoice"
+              onClick={(e) => { e.stopPropagation(); setOpenId(d.id); }}>
+              <Info className="h-4 w-4" />
+            </Button>
+          )}
+          {mayDelete && canDelete(d) && (
+            <Button type="button" size="icon" variant="ghost" className="h-8 w-8 text-foreground-muted hover:text-danger" aria-label={`Delete ${d.student.name}'s`}
+              onClick={(e) => { e.stopPropagation(); setDeleting(d); }}>
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          )}
+        </div>
+      ),
     },
   ];
 
@@ -324,7 +340,8 @@ export default function TetraDepositsPage() {
         onPageChange={t.setPage}
         onPageSizeChange={t.setPageSize}
         onSortChange={t.handleSort}
-        onRowClick={(d) => setOpenId(d.id)}
+        // One that made or paid an invoice opens it, its details on the page (the user, 2026-12-11); the rest the pop-up.
+        onRowClick={(d) => { const inv = invoiceOf(d); if (inv) router.push(`/invoices/${inv}?request=${d.id}`); else setOpenId(d.id); }}
         isLoading={isLoading} isFetching={isPlaceholderData}
         emptyMessage={hasFilters ? "No deposits match these filters." : "No deposits here yet."}
       />

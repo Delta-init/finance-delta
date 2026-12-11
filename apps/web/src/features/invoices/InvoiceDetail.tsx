@@ -59,6 +59,7 @@ import { InvoiceEmailsCard } from "@/features/email-log/invoice-emails-card";
 import { useInvoice, useSendInvoice, useRestoreInvoice, useVoidInvoice, useRecordPayment, useUpdatePayment, useDeletePayment, useResendInvoice, useDeleteInvoice } from "./api";
 import { INVOICE_STATUS_TONE } from "./status";
 import { useCan } from "@/lib/use-can";
+import { InvoiceCsPortalRequests } from "@/features/tetra-deposits/invoice-requests";
 import { ApprovalPanel } from "@/features/invoices/ApprovalPanel";
 import { downloadInvoicePdf, downloadTaxInvoicePdf } from "@/features/invoices/invoice-pdf";
 import { useOrganization } from "@/features/organization/api";
@@ -401,6 +402,9 @@ export function InvoiceDetail({ id, preloaded }: { id: string; preloaded?: { inv
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* The CS Portal request(s) behind it — what the deposits page's pop-up showed (2026-12-11). */}
+      {!readOnly && <InvoiceCsPortalRequests invoiceId={id} />}
 
       {/* Meta grid */}
       <div className="grid gap-4 rounded-lg border border-border bg-surface p-5 sm:grid-cols-2 lg:grid-cols-4">

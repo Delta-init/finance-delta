@@ -5,7 +5,7 @@ import { requireAnyPermission, requirePermission } from "../../middleware/rbac";
 import { parseQuery, validateBody } from "../../middleware/validate";
 import { asyncHandler, ok } from "../../lib/http";
 import {
-  decideTetraDeposit, deleteTetraDeposit, getTetraDeposit, listTetraDepositPage, listTetraDeposits, reopenTetraDeposit, resendTetraDeposit,
+  decideTetraDeposit, deleteTetraDeposit, getTetraDeposit, listTetraDepositPage, listTetraDepositsOnInvoice, listTetraDeposits, reopenTetraDeposit, resendTetraDeposit,
   restoreTetraDeposit,
 } from "./tetra-deposit.service";
 
@@ -31,6 +31,11 @@ router.get("/list", asyncHandler(async (req, res) => {
   const query = parseQuery(tetraDepositListQuerySchema, req.query);
   const { data, meta } = await listTetraDepositPage(req.auth!.organizationId, query);
   ok(res, data, meta);
+}));
+
+// The requests behind one invoice — shown on its page (2026-12-11).
+router.get("/on-invoice/:invoiceId", asyncHandler(async (req, res) => {
+  ok(res, await listTetraDepositsOnInvoice(req.auth!.organizationId, String(req.params.invoiceId)));
 }));
 
 router.get("/:id", asyncHandler(async (req, res) => {

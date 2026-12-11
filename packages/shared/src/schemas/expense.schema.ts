@@ -126,6 +126,8 @@ export const createExpenseSchema = z.object({
   bankAccountId: z.string().max(40).optional(),
   paymentMethod: expensePaymentMethodSchema.optional(),
   reference: z.string().optional().default(""),
+  /** The bank's charges on the payment (2026-12-11), on top of it: a Bank Charges expense paid with it. 0 or absent for none. */
+  chargesMinor: z.coerce.number().int().min(0).max(100_000_000).optional(),
   /** Why it is typed in late — asked for when its date is more than the organization's late-entry days back. */
   lateReason: lateReasonSchema,
   /**
@@ -315,6 +317,11 @@ export const expenseSchema = z.object({
   cancels: z.object({ id: z.string(), number: z.string() }).optional(),
   /** On a cancellation charge: the cancelled purchase whose vendor kept it. It is changed only from that purchase. */
   chargeOf: z.object({ id: z.string(), number: z.string() }).optional(),
+  /** The bank's charges on its payment (2026-12-11), and the Bank Charges expense that carries them. */
+  chargesMinor: z.number().optional(),
+  paymentCharge: z.object({ id: z.string(), number: z.string() }).optional(),
+  /** On such a Bank Charges expense: the payment it was charged on (an expense, or a payroll payment). Changed only there. */
+  chargedOn: z.object({ kind: z.enum(["expense", "payroll"]), id: z.string(), number: z.string() }).optional(),
   approvedById: z.string().optional(),
   approvedByName: z.string().optional(),
   approvedAt: z.string().optional(),
@@ -424,6 +431,8 @@ export const markExpensePaidSchema = z.object({
   /** The Banking account it was paid from: "" for none; left out, the one it has, else its method's. */
   bankAccountId: z.string().max(40).optional(),
   reference: z.string().max(120).optional(),
+  /** The bank's charges on the payment (2026-12-11), on top of it: a Bank Charges expense paid with it. 0 or absent for none. */
+  chargesMinor: z.coerce.number().int().min(0).max(100_000_000).optional(),
 });
 export type MarkExpensePaidInput = z.infer<typeof markExpensePaidSchema>;
 

@@ -181,6 +181,8 @@ export interface PayPayload {
   method: "bank_transfer" | "cash" | "cheque" | "card" | "online";
   paidOn: string;
   reference?: string;
+  /** The bank's charges on the transfer (2026-12-11), on top. */
+  chargesMinor?: number;
 }
 
 export function useApproveRun(runId: string) {

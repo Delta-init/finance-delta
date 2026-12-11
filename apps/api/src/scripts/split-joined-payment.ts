@@ -93,7 +93,9 @@ export async function splitJoinedPayment(opts: SplitOpts): Promise<{ lines: stri
   if (ours.length === list.length) { say("Already split — nothing to do."); return { lines }; }
   if (ours.length !== 1) throw new Error(`${opts.invoice} carries ${ours.length} of its payments, not 1 or ${list.length} — look at it by hand`);
   await assertLineMovable(orgId, first);
-  for (const r of refs) if (r) await assertReferenceFree(orgId, r, String(first._id));
+  // Checked only when it is not the payment's own already — an old payment may share one with another (as editing).
+  const own = String(first.reference ?? "").trim().toLowerCase();
+  for (const r of refs) if (r && r.toLowerCase() !== own) await assertReferenceFree(orgId, r, String(first._id));
   if (!opts.write) return { lines };
 
   // ── Writes ──

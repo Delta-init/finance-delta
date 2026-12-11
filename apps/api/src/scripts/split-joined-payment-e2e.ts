@@ -87,6 +87,10 @@ check("…and changes nothing", (await load()).payments.length === 2 && !dry.bac
 check("--refs of the wrong count: refused", /gives 1 references for 2/.test(await refusal(splitJoinedPayment({ ...base, refs: ["PHUB1"], write: true }))));
 check("the same reference twice: refused", /given to two/.test(await refusal(splitJoinedPayment({ ...base, refs: ["PHUB1", "phub1"], write: true }))));
 check("a reference already on another payment: refused", /EARLIER-1/i.test(await refusal(splitJoinedPayment({ ...base, refs: ["PHUB1", "EARLIER-1"], write: true }))));
+// The payment's own reference, shared with an old payment elsewhere: kept, not refused (as editing one).
+await Invoice.updateOne({ _id: invId, "payments.externalRef": "tetra:earlier" }, { $set: { "payments.$.reference": "PHUB1,PHUB2" } });
+check("its own reference, shared with another payment: not refused", (await splitJoinedPayment({ ...base, refs: ["PHUB1,PHUB2", "PHUB2"], write: false })).lines.length > 0);
+await Invoice.updateOne({ _id: invId, "payments.externalRef": "tetra:earlier" }, { $set: { "payments.$.reference": "EARLIER-1" } });
 check("a day written wrong: refused", /YYYY-MM-DD/.test(await refusal(splitJoinedPayment({ ...base, dates: ["2026-12-06", "7 Dec"], write: true }))));
 check("a receipt that isn't a CS Portal payment's, or not there: refused", /not on IN-00420/.test(await refusal(splitJoinedPayment({ ...base, receipt: "RCT-09999", write: true }))));
 await BankTransaction.updateMany({ amountMinor: 3_842_650 }, { $set: { isReconciled: true, reconciledSessionId: "s1" } });

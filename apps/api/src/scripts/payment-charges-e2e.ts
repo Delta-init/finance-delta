@@ -10,7 +10,9 @@
  *   - an approved purchase paid with charges: what it cost plus the charges;
  *   - a typed-in paid-now expense carries its charges at once;
  *   - payroll Record payment with charges: one line for the pay and the charges, one expense with both, nobody's pay
- *     changed; reversing puts the whole back.
+ *     changed; reversing puts the whole back;
+ *   - charges added later to a recorded payroll payment — on the run, or from its expense's Edit — merge into its one
+ *     line and expense; 0 takes them off; refused once reconciled or reversed.
  *
  * Run through scripts/payment-charges-e2e.sh (throwaway mongod, no .env anywhere).
  */
@@ -148,6 +150,35 @@ try {
   const p2 = await payments.payRun(org, run.id, { bankAccountId: String(bank._id), method: "cash", paidOn: D2 }, actor);
   const pe2 = await Expense.findById(p2.expenseId).lean<any>();
   check("no charges: as before", pe2?.totalMinor === 9_000_00 && !(pe2?.chargesMinor));
+
+  /* ── 6 ── */
+  step("6. Charges added to a payroll payment already recorded");
+  const run2 = await manual.createManualRun(org, { period: "2026-10", lines: [{ name: "Employee Three", grossMinor: 3_000_00 }] }, actor);
+  await payments.approveRun(org, run2.id, actor);
+  const q = await payments.payRun(org, run2.id, { bankAccountId: String(bank._id), method: "bank_transfer", paidOn: D2, reference: "WPS-9" }, actor);
+  const qLine = () => BankTransaction.findOne({ externalId: `payroll:${run2.id}:${q.paymentId}` }).lean<any>();
+  const qExp = () => Expense.findById(q.expenseId).lean<any>();
+  await payments.setPaymentCharges(org, { runId: run2.id, paymentId: q.paymentId }, 12_00);
+  check("added on the run: its one line −3,012", (await qLine())?.amountMinor === -3_012_00, j(await qLine()));
+  check("…its one expense 3,012 with 12 of charges", (await qExp())?.totalMinor === 3_012_00 && (await qExp())?.chargesMinor === 12_00);
+  let v2 = await payroll.getRun(org, run2.id);
+  check("…nobody's pay moved; the run shows the charges", v2.lines[0]!.amountPaidMinor === 3_000_00 && (v2.payments[0] as any).chargesMinor === 12_00 && v2.payments[0]!.amountMinor === 3_000_00);
+  const balance = async () => (await BankAccount.findById(bank._id).lean<any>())?.currentBalanceMinor;
+  const b1 = await balance();
+  const edited = await ex.updateExpense(org, String(q.expenseId), updateExpenseSchema.parse({ amountMinor: 3_000_00, chargesMinor: 20_00, description: "November payroll" }), ALL);
+  check("changed from the expense's Edit: 3,020, merged into the payment", edited.totalMinor === 3_020_00 && edited.chargesMinor === 20_00 && edited.description === "November payroll"
+    && (await qLine())?.amountMinor === -3_020_00, j(edited));
+  check("…and the account's balance follows (8 more out)", (await balance()) === b1 - 8_00, `${b1} → ${await balance()}`);
+  v2 = await payroll.getRun(org, run2.id);
+  check("…the run says 20", (v2.payments[0] as any).chargesMinor === 20_00);
+  await payments.setPaymentCharges(org, { runId: run2.id, paymentId: q.paymentId }, 0);
+  check("0 takes them off: back to 3,000", (await qLine())?.amountMinor === -3_000_00 && (await qExp())?.totalMinor === 3_000_00 && !(await qExp())?.chargesMinor);
+  check("nothing else in Expense", (await BC()) === 0);
+  await BankTransaction.updateOne({ externalId: `payroll:${run2.id}:${q.paymentId}` }, { $set: { isReconciled: true } });
+  check("refused once its line is reconciled", !(await refused(payments.setPaymentCharges(org, { runId: run2.id, paymentId: q.paymentId }, 5_00), /reconciled/i)));
+  await BankTransaction.updateOne({ externalId: `payroll:${run2.id}:${q.paymentId}` }, { $set: { isReconciled: false } });
+  await payments.reversePayment(org, run2.id, q.paymentId, "Wrong account");
+  check("refused on a reversed payment", !(await refused(payments.setPaymentCharges(org, { runId: run2.id, paymentId: q.paymentId }, 5_00), /reversed/i)));
 } catch (err) {
   failures++;
   console.error(err);

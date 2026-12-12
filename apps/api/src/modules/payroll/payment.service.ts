@@ -636,6 +636,51 @@ export async function reversePayment(
   };
 }
 
+/**
+ * The bank's charges on a payment already recorded, set or changed (the user, 2026-12-12: "when I add charges to a
+ * payroll payment, merge them") — into its one line in the account and its one expense, as when they are typed at
+ * Record payment; nobody's pay moves. 0 takes them off. Not on a reversed payment, nor once its line is reconciled.
+ * By the run and payment, or by the expense the payment posted.
+ */
+export async function setPaymentCharges(
+  orgId: string, which: { runId: string; paymentId: string } | { expenseId: string }, chargesMinor: number,
+): Promise<{ paymentId: string; chargesMinor: number; totalMinor: number }> {
+  const { assertDebitMovable } = await import("../banking/money-out");
+  const run = "expenseId" in which
+    ? (Types.ObjectId.isValid(which.expenseId) ? await PayrollRun.findOne({ organizationId: oid(orgId), "payments.expenseId": oid(which.expenseId) }) : null)
+    : await loadRun(orgId, which.runId);
+  const payment = run?.payments.find((p) => ("expenseId" in which ? String(p.expenseId) === which.expenseId : p.paymentId === which.paymentId));
+  if (!run || !payment) throw new AppError("NOT_FOUND", "No such payment on this run");
+  if (payment.reversedAt) throw new AppError("CONFLICT", `${payment.paymentId} was reversed — its charges can't change`);
+  const charges = Math.max(0, Math.round(Number(chargesMinor) || 0));
+  const total = payment.amountMinor + charges;
+  const cur = payment.currency || run.currency;
+  if ((payment.chargesMinor ?? 0) === charges) return { paymentId: payment.paymentId, chargesMinor: charges, totalMinor: total };
+
+  // Its line in the account first — refused once a statement was reconciled against it, before anything is changed.
+  if (payment.bankTransactionId) {
+    await assertDebitMovable(orgId, payment.bankTransactionId);
+    const line = await BankTransaction.findOne({ _id: payment.bankTransactionId, organizationId: oid(orgId) });
+    if (line) {
+      line.amountMinor = -total;
+      line.description = `Payroll ${run.runNumber} · ${run.period} · ${payment.allocations.length} people${charges ? ` · with ${formatMinor(charges, cur)} charges` : ""}`;
+      const matches = (line.matches ?? []) as unknown as { type?: string; amountMinor?: number }[];
+      for (const m of matches) if (m.type === "payroll") m.amountMinor = total;
+      line.markModified("matches");
+      await line.save();
+      await recalculateBankBalances(orgId, line.accountId as Types.ObjectId);
+    }
+  }
+  payment.chargesMinor = charges;
+  await run.save();
+  // Its expense: the pay and the charges, as one.
+  if (payment.expenseId) {
+    const { Expense } = await import("../expense/expense.model");
+    await Expense.updateOne({ _id: payment.expenseId, organizationId: oid(orgId) }, { $set: { amountMinor: total, totalMinor: total, chargesMinor: charges } });
+  }
+  return { paymentId: payment.paymentId, chargesMinor: charges, totalMinor: total };
+}
+
 /** Put commission back to earned when the payroll that paid it was reversed. */
 async function unsettleCommissions(orgId: string, run: PayrollRunDoc, lineIds: string[]): Promise<number> {
   // The sales CRMs' commission on those lines: owed again, still on this run (2026-11-01).

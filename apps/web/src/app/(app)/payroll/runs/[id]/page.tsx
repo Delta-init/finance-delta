@@ -5,8 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft, Wallet, PauseCircle, TrendingUp, Plus, X, Info, Layers,
-  CheckCircle2, Banknote, Undo2, RefreshCw, AlertTriangle, Headset, GraduationCap, Pencil, Trash2, Upload, UserPlus,
+  CheckCircle2, Banknote, Undo2, RefreshCw, AlertTriangle, Headset, GraduationCap, Pencil, Trash2, Upload, UserPlus, Receipt,
 } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { toast } from "@/lib/toast";
 import { PageHeader } from "@/components/page-header";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -14,7 +16,7 @@ import { Input } from "@/components/ui/input";
 import { MoneyDisplay } from "@/components/ui/money";
 import {
   usePayrollRun, useAddAdjustments, usePullCommissions, usePullCsCommission, usePullMentorCommission, usePullSlabSalaries, useRemoveAdjustment,
-  useApproveRun, useUnapproveRun, useReturnRun, usePayRun, useRetrySync, useReversePayment, useHoldLine,
+  useApproveRun, useUnapproveRun, useReturnRun, usePayRun, useRetrySync, useReversePayment, useSetPaymentCharges, useHoldLine,
   useRemoveManualLine, useDeleteManualRun, useUndoPull, useRefreshLines, useCorrectSlabs, type PullKind,
 } from "@/features/payroll/api";
 import { ConfirmDialog, ImportPayrollDialog, LineDialog, manualParts } from "@/features/payroll/manual-payroll";
@@ -176,6 +178,9 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
   const pay = usePayRun(id);
   const retrySync = useRetrySync(id);
   const reverse = useReversePayment(id);
+  // The bank's charges on a recorded payment (2026-12-12): into its one line and expense.
+  const setCharges = useSetPaymentCharges(id);
+  const [charging, setCharging] = useState<{ paymentId: string; currency: string; amountMinor: number; charges: string } | null>(null);
   // A month entered in finance (2026-11-11): its people typed, imported, changed and removed here before approval.
   const router = useRouter();
   const { can } = useCan();
@@ -784,6 +789,14 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
                 ) : (
                   <Badge tone="danger">Not in HRMS</Badge>
                 )}
+                {!p.reversedAt && can("payroll:pay") && (
+                  <Button size="sm" variant="ghost" onClick={() => setCharging({
+                    paymentId: p.paymentId, currency: p.currency ?? run.currency, amountMinor: p.amountMinor,
+                    charges: p.chargesMinor ? (p.chargesMinor / 100).toFixed(2) : "",
+                  })}>
+                    <Receipt className="mr-1.5 h-3.5 w-3.5" />Charges
+                  </Button>
+                )}
                 {!p.reversedAt && (
                   <Button size="sm" variant="ghost" onClick={() => setReversing(p.paymentId)}>
                     <Undo2 className="mr-1.5 h-3.5 w-3.5" />Reverse
@@ -1253,6 +1266,43 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
         pending={returnRun.isPending}
         onConfirm={(reason) => returnRun.mutate(reason, { onSuccess: () => setSendingBack(false) })}
       />
+
+      <Dialog open={Boolean(charging)} onOpenChange={(o) => { if (!o) setCharging(null); }}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Bank charges on {charging?.paymentId}</DialogTitle>
+            <DialogDescription>
+              What the bank took on top of the transfer. Added to this payment&apos;s line in the account and its expense — nobody&apos;s pay changes. 0 takes them off.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <label htmlFor="payment-charges" className="text-sm font-medium">Charges ({charging?.currency})</label>
+            <Input id="payment-charges" type="number" min="0" step="0.01" placeholder="0.00" value={charging?.charges ?? ""}
+              onChange={(e) => setCharging((c) => (c ? { ...c, charges: e.target.value } : c))} />
+            {charging && (
+              <p className="text-xs text-foreground-muted">
+                Out of the account: <MoneyDisplay minor={charging.amountMinor + Math.round((Number(charging.charges) || 0) * 100)} currency={charging.currency} />
+              </p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setCharging(null)}>Cancel</Button>
+            <Button
+              loading={setCharges.isPending}
+              disabled={!charging || Number(charging.charges) < 0}
+              onClick={() => charging && setCharges.mutate(
+                { paymentId: charging.paymentId, chargesMinor: Math.max(0, Math.round((Number(charging.charges) || 0) * 100)) },
+                {
+                  onSuccess: () => { toast.success(`Charges saved on ${charging.paymentId}`); setCharging(null); },
+                  onError: (e) => toast.error((e as Error).message || "Could not save the charges"),
+                },
+              )}
+            >
+              Save
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <ReasonDialog
         open={Boolean(reversing)}

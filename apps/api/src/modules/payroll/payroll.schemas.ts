@@ -68,6 +68,11 @@ export const returnRunSchema = z.object({
   reason: z.string().trim().min(1, "Tell HR what needs fixing").max(300),
 });
 
+/** The bank's charges on a recorded payment (2026-12-12): set, changed, or 0 to take them off. */
+export const paymentChargesSchema = z.object({
+  chargesMinor: z.coerce.number().int().min(0).max(100_000_000),
+});
+
 export const reversePaymentSchema = z.object({
   // Required: a payment that came back with no explanation is one nobody can
   // account for later.

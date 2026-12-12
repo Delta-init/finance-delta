@@ -101,6 +101,10 @@ export const retrySync = asyncHandler(async (req: Request, res: Response) => {
   ok(res, await payments.retrySync(orgId(req), req.params.id!, req.params.paymentId!));
 });
 
+export const setPaymentCharges = asyncHandler(async (req: Request, res: Response) => {
+  ok(res, await payments.setPaymentCharges(orgId(req), { runId: req.params.id!, paymentId: req.params.paymentId! }, Number(req.body.chargesMinor)));
+});
+
 export const reversePayment = asyncHandler(async (req: Request, res: Response) => {
   const { reason } = req.body as { reason: string };
   ok(res, await payments.reversePayment(orgId(req), req.params.id!, req.params.paymentId!, reason));

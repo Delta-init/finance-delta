@@ -156,7 +156,7 @@ export interface PayInput {
   method: "bank_transfer" | "cash" | "cheque" | "card" | "online";
   paidOn: string;
   reference?: string;
-  /** The bank's charges on the transfer (2026-12-11): a Bank Charges expense, paid from the same account that day. */
+  /** The bank's charges on the transfer (2026-12-12): in its one bank line and expense, not in anybody's pay. */
   chargesMinor?: number;
 }
 
@@ -237,6 +237,8 @@ export async function payRun(orgId: string, runId: string, input: PayInput, acto
   // account through the existing externalId index, so the same payment can never be written to the bank twice — two
   // clicks at once, or a retry, compute the same payment number and the second is refused here, before anything else
   // happens (2026-11-27, audit F25).
+  // The bank's charges on the transfer (2026-12-12): in its one line and its one expense — not in anybody's pay.
+  const charges = Math.max(0, Math.round(input.chargesMinor ?? 0));
   let transaction;
   try {
     transaction = await BankTransaction.create({
@@ -245,15 +247,15 @@ export async function payRun(orgId: string, runId: string, input: PayInput, acto
       accountName: account.accountName,
       currency: account.currency,
       date: paidOn,
-      description: `Payroll ${run.runNumber} · ${run.period} · ${allocations.length} people`,
+      description: `Payroll ${run.runNumber} · ${run.period} · ${allocations.length} people${charges ? ` · with ${formatMinor(charges, account.currency)} charges` : ""}`,
       reference: input.reference ?? paymentId,
       externalId: `payroll:${run._id}:${paymentId}`,
-      amountMinor: -amountMinor,
+      amountMinor: -(amountMinor + charges),
       type: "debit",
-      runningBalanceMinor: (account.currentBalanceMinor ?? 0) - amountMinor,
+      runningBalanceMinor: (account.currentBalanceMinor ?? 0) - amountMinor - charges,
       source: "manual",
       status: "matched",
-      matches: [{ type: "payroll", referenceId: String(run._id), referenceNumber: run.runNumber, amountMinor }],
+      matches: [{ type: "payroll", referenceId: String(run._id), referenceNumber: run.runNumber, amountMinor: amountMinor + charges }],
     });
   } catch (err) {
     if ((err as { code?: number }).code === 11000) {
@@ -297,6 +299,7 @@ export async function payRun(orgId: string, runId: string, input: PayInput, acto
     bankTransactionId: transaction._id,
     currency: account.currency,
     amountMinor,
+    chargesMinor: charges,
     allocations,
     finishedLineIds: finished,
     syncedToHrms: false,
@@ -327,22 +330,6 @@ export async function payRun(orgId: string, runId: string, input: PayInput, acto
   const commissions = await settleCommissions(orgId, run, finished.map(String));
   // Without this the bank balance drops and no report explains why.
   const expenseId = await postPayrollExpense(orgId, run, paymentId, { userId: actor.userId, name: user?.name ?? "" });
-  // The bank's charges on it (2026-12-11): their own expense and line. The payment stands either way — said, if not.
-  let chargeWarning: string | null = null;
-  if (input.chargesMinor && input.chargesMinor > 0) {
-    const saved = run.payments.find((p) => p.paymentId === paymentId) as unknown as Record<string, unknown> | undefined;
-    try {
-      const charge = await syncPaymentCharge(orgId, chargeKey(run, paymentId), {
-        amountMinor: input.chargesMinor, currency: account.currency, date: paidOn, bankAccountId: String(account._id),
-        paymentMethod: input.method, reference: input.reference || paymentId, number: `${paymentId}-BC`,
-        description: `Bank charges — payroll ${run.runNumber} · ${run.period} · ${paymentId}`,
-        by: { id: oid(actor.userId), name: user?.name ?? "" }, notes: `The bank's charges on payroll payment ${paymentId}.`,
-      });
-      if (saved) Object.assign(saved, { chargesMinor: input.chargesMinor, chargeExpenseId: charge ? oid(charge.id) : null });
-    } catch (err) {
-      chargeWarning = `The payment is recorded, but its charges could not be: ${(err as Error).message}`;
-    }
-  }
   await run.save();
 
   return {
@@ -360,30 +347,8 @@ export async function payRun(orgId: string, runId: string, input: PayInput, acto
     commissionsSettled: commissions,
     heldCount: held,
     synced: sync.ok,
-    warning: [sync.ok ? null : sync.message, chargeWarning].filter(Boolean).join(" ") || null,
+    warning: sync.ok ? null : sync.message,
   };
-}
-
-/** A payroll payment's charges' key (2026-12-11). */
-const chargeKey = (run: { _id: unknown }, paymentId: string) => `payroll:${String(run._id)}:${paymentId}`;
-
-async function syncPaymentCharge(...args: Parameters<typeof import("../expense/expense.service").syncPaymentCharge>) {
-  const { syncPaymentCharge: sync } = await import("../expense/expense.service");
-  return sync(...args);
-}
-
-/** Refused when a payroll payment's charges' line was reconciled against a statement — before anything is undone. */
-async function assertChargeLineMovable(orgId: string, payment: { chargeExpenseId?: unknown }): Promise<void> {
-  if (!payment.chargeExpenseId) return;
-  const { Expense } = await import("../expense/expense.model");
-  const { assertDebitMovable } = await import("../banking/money-out");
-  const charge = await Expense.findOne({ _id: payment.chargeExpenseId, organizationId: oid(orgId) }).select("bankTransactionId expenseNumber").lean<any>();
-  if (!charge?.bankTransactionId) return;
-  try {
-    await assertDebitMovable(orgId, charge.bankTransactionId);
-  } catch (err) {
-    throw new AppError("CONFLICT", `Its charges (${charge.expenseNumber}): ${(err as Error).message}`);
-  }
 }
 
 /**
@@ -591,7 +556,6 @@ export async function reversePayment(
   if (blockers.length) {
     throw new AppError("CONFLICT", `${blockers.join("; ")} — reverse that first, then this one.`);
   }
-  await assertChargeLineMovable(orgId, payment as unknown as { chargeExpenseId?: unknown });
 
   // HRMS first, and only if it ever knew. Reversing here while the payslips
   // still say paid would leave the employee's record claiming money that came
@@ -619,12 +583,12 @@ export async function reversePayment(
         description: `Reversal of payroll ${run.runNumber} payment ${paymentId}`,
         reference: payment.reference || paymentId,
         externalId: `payroll-reversal:${run._id}:${paymentId}`,
-        amountMinor: payment.amountMinor,
+        amountMinor: payment.amountMinor + (payment.chargesMinor ?? 0),
         type: "credit",
-        runningBalanceMinor: (account.currentBalanceMinor ?? 0) + payment.amountMinor,
+        runningBalanceMinor: (account.currentBalanceMinor ?? 0) + payment.amountMinor + (payment.chargesMinor ?? 0),
         source: "manual",
         status: "matched",
-        matches: [{ type: "payroll", referenceId: String(run._id), referenceNumber: run.runNumber, amountMinor: payment.amountMinor }],
+        matches: [{ type: "payroll", referenceId: String(run._id), referenceNumber: run.runNumber, amountMinor: payment.amountMinor + (payment.chargesMinor ?? 0) }],
         notes: reason.slice(0, 500),
       });
     } catch (err) {
@@ -650,9 +614,6 @@ export async function reversePayment(
   // Only the commission this payment settled: somebody it paid part of has none settled yet.
   const unsettled = await unsettleCommissions(orgId, run, [...mine]);
   if (payment.expenseId) await voidPayrollExpense(orgId, String(payment.expenseId), reason);
-  // Its charges go with it (2026-12-11), as its expense does.
-  await syncPaymentCharge(orgId, chargeKey(run, paymentId), null);
-  (payment as unknown as Record<string, unknown>).chargeExpenseId = null;
 
   payment.reversedAt = new Date();
   payment.reversalReason = reason;
@@ -757,7 +718,6 @@ export async function deletePayrollPayment(
 
   await assertDebitMovable(orgId, payment.bankTransactionId);
   await assertDebitMovable(orgId, payment.reversalTransactionId);
-  await assertChargeLineMovable(orgId, payment as unknown as { chargeExpenseId?: unknown });
   const reversedNow = !payment.reversedAt;
   if (reversedNow) {
     if (reason.length < 3) {
@@ -778,7 +738,6 @@ export async function deletePayrollPayment(
   }
 
   const { removeExpense } = await import("../expense/expense.service");
-  await syncPaymentCharge(orgId, chargeKey(run, payment.paymentId), null);
   const expenseNumber = await removeExpense(orgId, expenseId);
 
   const gone = payment;
@@ -810,7 +769,7 @@ export interface PayrollBreakdownRow {
 export async function payrollBreakdownOfExpense(orgId: string, expenseId: string): Promise<{
   runId: string; runNumber: string; period: string; paymentId: string; method: string; paidOn: string;
   bankAccountName: string; reference: string; currency: string; amountMinor: number;
-  chargesMinor: number; chargeExpenseId: string | null;
+  chargesMinor: number;
   reversed: boolean; reversalReason: string; rows: PayrollBreakdownRow[];
   /** The payment record itself (2026-11-05: "show the payment record … and a link"): its account and line in Banking, who recorded it, HRMS. */
   bankAccountId: string | null; bankTransactionId: string | null; reversalTransactionId: string | null;
@@ -835,7 +794,7 @@ export async function payrollBreakdownOfExpense(orgId: string, expenseId: string
     runId: String(run._id), runNumber: run.runNumber, period: run.period, paymentId: payment.paymentId, method: payment.method,
     paidOn: new Date(payment.paidOn).toISOString().slice(0, 10), bankAccountName: payment.bankAccountName ?? "",
     reference: payment.reference ?? "", currency: payment.currency || run.currency, amountMinor: payment.amountMinor,
-    chargesMinor: payment.chargesMinor ?? 0, chargeExpenseId: payment.chargeExpenseId ? String(payment.chargeExpenseId) : null,
+    chargesMinor: payment.chargesMinor ?? 0,
     reversed: Boolean(payment.reversedAt), reversalReason: payment.reversalReason ?? "", rows,
     bankAccountId: payment.bankAccountId ? String(payment.bankAccountId) : null,
     bankTransactionId: payment.bankTransactionId ? String(payment.bankTransactionId) : null,

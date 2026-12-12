@@ -576,9 +576,8 @@ export async function getRun(orgId: string, id: string) {
       // Its account's; the run's for a payment recorded before a payment carried one.
       currency: p.currency || run.currency,
       amountMinor: p.amountMinor,
-      // The bank's charges on it (2026-12-11), on top, and the Bank Charges expense that carries them.
+      // The bank's charges on it (2026-12-12), in its bank line and expense on top of the pay.
       chargesMinor: (p as { chargesMinor?: number }).chargesMinor ?? 0,
-      chargeExpenseId: (p as { chargeExpenseId?: unknown }).chargeExpenseId ? String((p as { chargeExpenseId?: unknown }).chargeExpenseId) : null,
       payslipCount: p.allocations.length,
       // Of them, how many it paid in full; the rest it paid part of (2026-11-03).
       finishedCount: (p.finishedLineIds ?? p.allocations).length,

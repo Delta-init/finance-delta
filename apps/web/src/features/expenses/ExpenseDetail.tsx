@@ -127,7 +127,7 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
     setReceipt(null);
     setPayCharges(expense?.chargesMinor ? (expense.chargesMinor / 100).toFixed(2) : "");
     setPayRef(expense?.reference ?? "");
-    setPaidAmount(expense ? (expense.totalMinor / 100).toFixed(2) : "");
+    setPaidAmount(expense ? ((expense.totalMinor - (expense.chargesMinor ?? 0)) / 100).toFixed(2) : "");
     const id = expense?.bankAccountId || (expense?.paymentMethod ? org?.paymentAccounts?.[expense.paymentMethod] ?? "" : "");
     setPayAccount(accounts.some((a) => a.id === id) ? id : "__none__");
     setPayOpen(true);
@@ -176,9 +176,7 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
   // update permission rather than the approver's. Decided-against claims have
   // nothing to settle.
   // A bill's own expense (2026-10-23) follows its bill: nothing is done to it here.
-  // The bank's charges on a payment (2026-12-11) are that payment's: changed or cleared only there — so, like a bill's.
-  const fromBill = expense.bill ?? (expense.chargedOn ? { id: "", number: "" } : null);
-  const chargedOn = expense.chargedOn ?? null;
+  const fromBill = expense.bill ?? null;
   // A cancelled purchase, its reversal, or what the vendor kept: voided, deleted and unpaid only through the cancellation.
   const refundOwned = Boolean(expense.cancellation || expense.cancels || expense.chargeOf);
   // Cancelled while only part paid: its "paid" day is the cancellation's, so it is shown as cancelled, not paid.
@@ -231,13 +229,6 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
             )}
           </div>
           <p className="text-sm text-foreground-muted">{expense.description}</p>
-          {chargedOn && (
-            <p className="mt-1 text-xs text-foreground-muted">
-              The bank&apos;s charges on{" "}
-              <Link href={chargedOn.kind === "payroll" ? `/payroll/runs/${chargedOn.id}` : `/expenses/${chargedOn.id}`} className="font-medium text-primary hover:underline">{chargedOn.number}</Link>
-              {" "}— change or clear them on that payment.
-            </p>
-          )}
           {expense.bill && (
             <p className="mt-1 text-xs text-foreground-muted">
               From bill{" "}
@@ -574,11 +565,10 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
             {(expense.chargesMinor ?? 0) > 0 && (
               <div>
                 <p className="text-xs text-foreground-muted">Bank charges</p>
-                <p className="text-sm font-medium mt-0.5">
-                  {formatMoney(expense.chargesMinor ?? 0, expense.currency)}
-                  {expense.paymentCharge ? (
-                    <> · <Link href={`/expenses/${expense.paymentCharge.id}`} className="text-primary hover:underline">{expense.paymentCharge.number}</Link></>
-                  ) : expense.paidOn ? null : <span className="font-normal text-foreground-muted"> · recorded once it is paid</span>}
+                <p className="text-sm font-medium mt-0.5">{formatMoney(expense.chargesMinor ?? 0, expense.currency)}</p>
+                {/* Inside the total (2026-12-12): what was bought, plus what the bank took, is what left the account. */}
+                <p className="text-xs text-foreground-muted mt-0.5">
+                  {formatMoney(expense.totalMinor - (expense.chargesMinor ?? 0), expense.currency)} + {formatMoney(expense.chargesMinor ?? 0, expense.currency)} charges = {formatMoney(expense.totalMinor, expense.currency)}
                 </p>
               </div>
             )}
@@ -696,7 +686,7 @@ export function ExpenseDetail({ id, embedded = false, onDeleted }: { id: string;
           <div className="space-y-1.5">
             <Label htmlFor="pay-charges">Charges <span className="font-normal text-foreground-muted">(optional, {expense.currency})</span></Label>
             <Input id="pay-charges" type="number" min="0" step="0.01" placeholder="0.00" value={payCharges} onChange={(e) => setPayCharges(e.target.value)} />
-            <p className="text-xs text-foreground-muted">What the bank took on top — recorded as a Bank Charges expense, paid from the same account.</p>
+            <p className="text-xs text-foreground-muted">What the bank took on top — added to this expense (no VAT on it), and to its line in the account.</p>
           </div>
           <div className="space-y-1.5">
             <Label>Paid from</Label>

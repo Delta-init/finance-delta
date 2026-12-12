@@ -604,7 +604,7 @@ export function ExpenseForm({ mode, expenseId, initialValues }: ExpenseFormProps
             <div className="space-y-1.5">
               <Label htmlFor="expense-charges">Charges <span className="font-normal text-foreground-muted">(optional)</span></Label>
               <Input id="expense-charges" type="number" min="0" step="0.01" placeholder="0.00" {...register("chargesDisplay")} />
-              <p className="text-xs text-foreground-muted">What the bank took on top of the payment — recorded as a Bank Charges expense, paid from the same account. Clear it to remove them.</p>
+              <p className="text-xs text-foreground-muted">What the bank took on top of the payment — added to this expense (no VAT on it) and to its line in the account. Clear it to remove them.</p>
             </div>
           )}
           {offersStatementDate && (

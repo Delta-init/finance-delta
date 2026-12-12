@@ -262,7 +262,7 @@ async function apply(orgId: string, e: any, decision: "approved" | "rejected", b
   const orgOid = oid(orgId);
   if (e.kind === "expense") {
     const { Expense } = await import("../expense/expense.model");
-    const { syncExpenseLine, syncExpenseCharge } = await import("../expense/expense.service");
+    const { syncExpenseLine } = await import("../expense/expense.service");
     const set: Record<string, unknown> = { lateEntry: sub };
     if (decision === "rejected") {
       if (e.previousDate) set.expenseDate = e.previousDate;
@@ -270,7 +270,6 @@ async function apply(orgId: string, e: any, decision: "approved" | "rejected", b
     }
     await Expense.updateOne({ _id: e.refId, organizationId: orgOid }, { $set: set });
     await syncExpenseLine(orgId, e.refId);
-    await syncExpenseCharge(orgId, e.refId);
     return;
   }
   if (e.kind === "bill") {

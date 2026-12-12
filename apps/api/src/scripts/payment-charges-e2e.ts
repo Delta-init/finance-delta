@@ -1,17 +1,16 @@
 /**
- * The bank's charges on a payment (the user, 2026-12-11: "option in expense … optional, so we can mark charges — when
- * we edit, and at payroll record payment"), against a scratch database through finance's services.
+ * The bank's charges on a payment, inside the one expense (the user, 2026-12-11/12: "need to be one expense instead of
+ * two"), against a scratch database through finance's services.
  *
  * What it proves:
- *   - Mark paid with charges: a Bank Charges expense (Bank fees → Bank charges), approved and paid that day from the
- *     same account, numbered after the expense; the account has two lines going out; each names the other;
- *   - editing a paid expense changes its charges, moves them with its account, and clearing them removes them;
- *   - the charges follow the payment: marked unpaid, voided or deleted, they go with their line;
- *   - a charge expense is its payment's: not edited, voided, marked unpaid or deleted by itself;
- *   - once its line is reconciled against a statement, changing the charges is refused (nothing saved);
- *   - an expense typed in as paid now carries its charges at once; with none, nothing is made;
- *   - payroll Record payment with charges: their own expense and line beside the payment's; the run shows them;
- *     reversing the payment takes them off, and so does deleting it.
+ *   - Mark paid with charges: the same expense carries them — amount and total up by the charges, VAT on the rest only,
+ *     one line in the account for the whole; no second expense;
+ *   - editing changes the charges (its line follows), keeps them when the amount is changed, and clearing takes them off;
+ *   - a VAT expense: VAT stays on what was bought; editing it shows the amount without the charges;
+ *   - an approved purchase paid with charges: what it cost plus the charges;
+ *   - a typed-in paid-now expense carries its charges at once;
+ *   - payroll Record payment with charges: one line for the pay and the charges, one expense with both, nobody's pay
+ *     changed; reversing puts the whole back.
  *
  * Run through scripts/payment-charges-e2e.sh (throwaway mongod, no .env anywhere).
  */
@@ -76,7 +75,7 @@ try {
   const other = await account("ENBD Current");
   const D1 = "2026-12-05", D2 = "2026-12-07";
   const linesIn = (acc: { _id: unknown }) => BankTransaction.find({ organizationId: hq._id, accountId: acc._id }).sort({ _id: 1 }).lean<any[]>();
-  const charge = (expenseNumber: string) => Expense.findOne({ organizationId: hq._id, expenseNumber: `${expenseNumber}-BC` }).lean<any>();
+  const BC = async () => Expense.countDocuments({ organizationId: hq._id, expenseNumber: /-BC$/ });
 
   const make = async (description: string, amount: number, more: Record<string, unknown> = {}) =>
     ex.createExpense(org, actor.userId, createExpenseSchema.parse({
@@ -84,93 +83,71 @@ try {
     }));
 
   /* ── 1 ── */
-  step("1. Mark paid with charges");
-  const rent = await make("Printer toner", 500_00);
-  const paid = await ex.markExpensePaid(org, rent.id, markExpensePaidSchema.parse({ paidOn: D1, bankAccountId: String(bank._id), reference: "FT-1", chargesMinor: 25_00 }));
-  let c = await charge(rent.expenseNumber);
-  check("a Bank Charges expense, numbered after it", !!c && c.category === "bank_fees" && c.subcategory === "bank_charges" && c.totalMinor === 25_00, j(c));
-  check("approved, paid that day, from the same account, its reference", !!c && c.status === "approved" && c.paidOn?.toISOString().slice(0, 10) === D1
-    && String(c.bankAccountId) === String(bank._id) && c.reference === "FT-1" && c.source?.kind === "payment_charge", j(c));
+  step("1. Mark paid with charges: one expense");
+  const toner = await make("Printer toner", 1_000_00);
+  const paid = await ex.markExpensePaid(org, toner.id, markExpensePaidSchema.parse({ paidOn: D1, bankAccountId: String(bank._id), reference: "FT-1", chargesMinor: 25_00 }));
+  check("the same expense: 1,025 with 25 of charges", paid.totalMinor === 1_025_00 && paid.amountMinor === 1_025_00 && paid.chargesMinor === 25_00 && paid.category === "office_supplies", j(paid));
   let lines = await linesIn(bank);
-  check("the account: two lines going out — the payment and the charges", lines.length === 2 && lines.some((l) => l.amountMinor === -500_00) && lines.some((l) => l.amountMinor === -25_00), j(lines.map((l) => l.amountMinor)));
-  check("the expense shows its charges and names their expense", paid.chargesMinor === 25_00 && paid.paymentCharge?.number === `${rent.expenseNumber}-BC`, j(paid));
-  const cDto = await ex.getExpense(org, String(c._id), ALL);
-  check("the charges name the expense they were charged on", cDto.chargedOn?.kind === "expense" && cDto.chargedOn.id === rent.id && cDto.chargedOn.number === rent.expenseNumber, j(cDto.chargedOn));
+  check("one line in the account for the whole: −1,025", lines.length === 1 && lines[0]!.amountMinor === -1_025_00, j(lines.map((l) => l.amountMinor)));
+  check("no second expense", (await BC()) === 0 && (await Expense.countDocuments({ organizationId: hq._id })) === 1);
 
   /* ── 2 ── */
-  step("2. A charge expense is its payment's");
-  check("not edited", !(await refused(ex.updateExpense(org, String(c._id), updateExpenseSchema.parse({ description: "x" }), ALL), /bank's charges on/)));
-  check("not voided", !(await refused(ex.voidExpense(org, String(c._id)), /bank's charges on/)));
-  check("not marked unpaid", !(await refused(ex.markExpenseUnpaid(org, String(c._id)), /bank's charges on/)));
-  check("not deleted", !(await refused(ex.deleteExpense(org, String(c._id)), /bank's charges on/)));
-  check("not deleted from underneath either", !(await refused(ex.removeExpense(org, String(c._id)), /bank's charges on/)));
+  step("2. Editing");
+  let after = await ex.updateExpense(org, toner.id, updateExpenseSchema.parse({ chargesMinor: 40_00 }), ALL);
+  lines = await linesIn(bank);
+  check("charges changed to 40: 1,040, its line too", after.totalMinor === 1_040_00 && after.chargesMinor === 40_00 && lines.length === 1 && lines[0]!.amountMinor === -1_040_00, j(lines.map((l) => l.amountMinor)));
+  after = await ex.updateExpense(org, toner.id, updateExpenseSchema.parse({ amountMinor: 1_200_00 }), ALL);
+  check("the amount changed to 1,200: the charges stay on top — 1,240", after.totalMinor === 1_240_00 && after.chargesMinor === 40_00, j(after));
+  after = await ex.updateExpense(org, toner.id, updateExpenseSchema.parse({ amountMinor: 1_200_00, chargesMinor: 40_00 }), ALL);
+  check("saved again as the edit page sends it (amount without charges, charges apart): unchanged", after.totalMinor === 1_240_00 && after.chargesMinor === 40_00, j(after));
+  after = await ex.updateExpense(org, toner.id, updateExpenseSchema.parse({ bankAccountId: String(other._id) }), ALL);
+  check("paid from another account: the one line moves", (await linesIn(bank)).length === 0 && (await linesIn(other))[0]?.amountMinor === -1_240_00);
+  after = await ex.updateExpense(org, toner.id, updateExpenseSchema.parse({ chargesMinor: 0 }), ALL);
+  check("cleared: back to 1,200, no charges", after.totalMinor === 1_200_00 && !after.chargesMinor && (await linesIn(other))[0]?.amountMinor === -1_200_00, j(after));
 
   /* ── 3 ── */
-  step("3. Editing a paid expense");
-  let after = await ex.updateExpense(org, rent.id, updateExpenseSchema.parse({ chargesMinor: 40_00 }), ALL);
-  c = await charge(rent.expenseNumber);
-  lines = await linesIn(bank);
-  check("charges changed: 40.00, its line too", after.chargesMinor === 40_00 && c?.totalMinor === 40_00 && lines.some((l) => l.amountMinor === -40_00) && !lines.some((l) => l.amountMinor === -25_00), j(lines.map((l) => l.amountMinor)));
-  after = await ex.updateExpense(org, rent.id, updateExpenseSchema.parse({ bankAccountId: String(other._id) }), ALL);
-  c = await charge(rent.expenseNumber);
-  check("paid from another account: the charges move with it", String(c?.bankAccountId) === String(other._id) && (await linesIn(bank)).length === 0 && (await linesIn(other)).length === 2, j((await linesIn(other)).map((l) => l.amountMinor)));
-  after = await ex.updateExpense(org, rent.id, updateExpenseSchema.parse({ chargesMinor: 0 }), ALL);
-  check("cleared: the charges and their line are gone", !(await charge(rent.expenseNumber)) && (await linesIn(other)).length === 1 && !after.paymentCharge && !after.chargesMinor, j(after));
+  step("3. VAT stays on what was bought");
+  const vat = await make("Laptop bag", 105_00, { taxPct: 5, taxInclusive: true });
+  const vatPaid = await ex.markExpensePaid(org, vat.id, markExpensePaidSchema.parse({ paidOn: D1, bankAccountId: String(bank._id), reference: "FT-3", chargesMinor: 10_00 }));
+  check("100 + 5 VAT + 10 charges = 115; VAT still 5", vatPaid.taxMinor === 5_00 && vatPaid.totalMinor === 115_00 && vatPaid.amountMinor === 110_00, j(vatPaid));
+  const rate = await ex.updateExpense(org, vat.id, updateExpenseSchema.parse({ taxPct: 5 }), ALL);
+  check("an edit of only the rate doesn't fold the charges into the VAT", rate.taxMinor === 5_00 && rate.totalMinor === 115_00, j(rate));
 
   /* ── 4 ── */
-  step("4. The charges follow the payment");
-  await ex.updateExpense(org, rent.id, updateExpenseSchema.parse({ chargesMinor: 30_00 }), ALL);
-  check("given again: back", (await charge(rent.expenseNumber))?.totalMinor === 30_00);
-  await ex.markExpenseUnpaid(org, rent.id);
-  check("marked unpaid: gone, with their line", !(await charge(rent.expenseNumber)) && (await linesIn(other)).length === 0);
-  const repaid = await ex.markExpensePaid(org, rent.id, markExpensePaidSchema.parse({ paidOn: D2, bankAccountId: String(bank._id), reference: "FT-2" }));
-  c = await charge(rent.expenseNumber);
-  check("paid again: its charges (still on it) come back, on the new day", repaid.chargesMinor === 30_00 && c?.paidOn?.toISOString().slice(0, 10) === D2 && String(c?.bankAccountId) === String(bank._id), j(c));
-  await ex.voidExpense(org, rent.id);
-  check("voided: gone", !(await charge(rent.expenseNumber)) && (await linesIn(bank)).length === 0);
+  step("4. Typed in as paid now, and an approved purchase");
+  const courier = await make("Courier", 200_00, { bankAccountId: String(bank._id), paidOn: D1, chargesMinor: 10_00 });
+  check("paid now with charges: 210 in one", courier.totalMinor === 210_00 && courier.chargesMinor === 10_00 && (await linesIn(bank)).some((l) => l.amountMinor === -210_00), j(courier));
+  const po = await make("Chairs", 800_00, { requiresApproval: false });
+  await Expense.updateOne({ _id: po.id }, { $set: { status: "draft", source: { kind: "hrms_procurement", key: "po-e2e", hrmsOrgId: "x", requestId: "po-e2e" }, attachments: [{ name: "r.pdf", url: "https://e2e.local/r.pdf" }] } });
+  let poPaid;
+  try {
+    poPaid = await ex.recordProcurementPayment(org, po.id, { paidOn: D2, bankAccountId: String(bank._id), reference: "FT-4", amountMinor: 820_00, chargesMinor: 15_00 } as never, actor.userId);
+  } catch (e) { poPaid = { error: (e as Error).message }; }
+  check("an approved purchase: what it cost (820) plus charges (15) = 835", (poPaid as any).totalMinor === 835_00 && (poPaid as any).chargesMinor === 15_00, j(poPaid));
+  check("still no second expense anywhere", (await BC()) === 0);
 
   /* ── 5 ── */
-  step("5. Reconciled");
-  const fee = await make("Courier", 200_00, { bankAccountId: String(bank._id), paidOn: D1, chargesMinor: 10_00 });
-  c = await charge(fee.expenseNumber);
-  check("typed in as paid now: its charges at once", !!c && c.totalMinor === 10_00 && fee.chargesMinor === 10_00, j(fee));
-  await BankTransaction.updateOne({ _id: c!.bankTransactionId }, { $set: { isReconciled: true } });
-  const why = await refused(ex.updateExpense(org, fee.id, updateExpenseSchema.parse({ chargesMinor: 12_00 }), ALL), /charges.*reconciled/i);
-  check("changing them is refused once their line is reconciled", !why, why);
-  check("…and nothing was saved", (await Expense.findById(fee.id).lean<any>())?.chargesMinor === 10_00 && (await charge(fee.expenseNumber))?.totalMinor === 10_00);
-  check("nor is it deleted", !(await refused(ex.deleteExpense(org, fee.id), /reconciled/i)) && !!(await Expense.findById(fee.id)));
-  await BankTransaction.updateOne({ _id: c!.bankTransactionId }, { $set: { isReconciled: false } });
-  await ex.deleteExpense(org, fee.id);
-  check("deleted: its charges go with it", !(await Expense.findById(fee.id)) && !(await charge(fee.expenseNumber)) && (await linesIn(bank)).length === 0);
-  const plain = await make("Stamps", 50_00, { bankAccountId: String(bank._id), paidOn: D1 });
-  check("no charges: nothing made", !(await charge(plain.expenseNumber)) && !plain.paymentCharge && (await linesIn(bank)).length === 1);
-
-  /* ── 6 ── */
-  step("6. Payroll Record payment with charges");
-  const before = (await linesIn(bank)).length;
+  step("5. Payroll Record payment with charges");
   const run = await manual.createManualRun(org, { period: "2026-11", lines: [{ name: "Employee One", grossMinor: 5_000_00 }, { name: "Employee Two", grossMinor: 4_000_00 }] }, actor);
   await payments.approveRun(org, run.id, actor);
+  const before = (await linesIn(bank)).length;
   const p1 = await payments.payRun(org, run.id, { bankAccountId: String(bank._id), method: "bank_transfer", paidOn: D2, reference: "WPS-1", chargesMinor: 15_00 }, actor);
-  const pc = await Expense.findOne({ organizationId: hq._id, expenseNumber: `${p1.paymentId}-BC` }).lean<any>();
-  check("their own Bank Charges expense, paid that day from the account", !!pc && pc.totalMinor === 15_00 && pc.category === "bank_fees" && String(pc.bankAccountId) === String(bank._id)
-    && pc.paidOn?.toISOString().slice(0, 10) === D2 && pc.reference === "WPS-1", j(pc));
   lines = await linesIn(bank);
-  check("the account: the salaries and the charges, two lines", lines.length === before + 2 && lines.some((l) => l.amountMinor === -9_000_00) && lines.some((l) => l.amountMinor === -15_00), j(lines.map((l) => l.amountMinor)));
+  const payLine = lines.find((l) => l.externalId === `payroll:${run.id}:${p1.paymentId}`);
+  check("one line for the pay and the charges: −9,015", lines.length === before + 1 && payLine?.amountMinor === -9_015_00, j(payLine));
+  const pe = await Expense.findById(p1.expenseId).lean<any>();
+  check("one expense with both: 9,015, 15 of charges", pe?.totalMinor === 9_015_00 && pe?.chargesMinor === 15_00, j(pe));
   const view = await payroll.getRun(org, run.id);
   const vp = view.payments.find((p: any) => p.paymentId === p1.paymentId) as any;
-  check("the run shows them, and their expense", vp?.chargesMinor === 15_00 && vp?.chargeExpenseId === String(pc?._id), j(vp));
-  const pcDto = await ex.getExpense(org, String(pc._id), ALL);
-  check("the charges name the payroll payment", pcDto.chargedOn?.kind === "payroll" && pcDto.chargedOn.id === run.id && pcDto.chargedOn.number === p1.paymentId, j(pcDto.chargedOn));
-  check("not deleted by themselves", !(await refused(ex.deleteExpense(org, String(pc._id)), /bank's charges on/)));
+  check("the run: the payment is the pay (9,000), its charges shown apart", vp?.amountMinor === 9_000_00 && vp?.chargesMinor === 15_00, j(vp));
+  check("nobody's pay changed: each paid exactly theirs", view.lines.every((l: any) => l.amountPaidMinor === l.payableMinor), j(view.lines.map((l: any) => [l.amountPaidMinor, l.payableMinor])));
+  check("no second expense", (await BC()) === 0);
   await payments.reversePayment(org, run.id, p1.paymentId, "Paid to the wrong account");
-  check("reversed: the charges and their line are gone", !(await Expense.findById(pc._id)) && !(await BankTransaction.findById(pc.bankTransactionId)));
-  const p2 = await payments.payRun(org, run.id, { bankAccountId: String(bank._id), method: "bank_transfer", paidOn: D2, reference: "WPS-2", chargesMinor: 20_00 }, actor);
-  const pc2 = await Expense.findOne({ organizationId: hq._id, expenseNumber: `${p2.paymentId}-BC` }).lean<any>();
-  check("paid again with charges", pc2?.totalMinor === 20_00);
-  await payments.deletePayrollPayment(org, String(p2.expenseId), { reason: "Entered by mistake" }, { name: "E2E Accountant" });
-  check("deleted: the charges go with it", !(await Expense.findById(pc2._id)) && !(await BankTransaction.findById(pc2.bankTransactionId)));
-  const p3 = await payments.payRun(org, run.id, { bankAccountId: String(bank._id), method: "cash", paidOn: D2 }, actor);
-  check("no charges: none made", !(await Expense.exists({ organizationId: hq._id, expenseNumber: `${p3.paymentId}-BC` })));
+  const back = (await linesIn(bank)).find((l) => l.externalId === `payroll-reversal:${run.id}:${p1.paymentId}`);
+  check("reversed: the whole 9,015 comes back", back?.amountMinor === 9_015_00, j(back));
+  const p2 = await payments.payRun(org, run.id, { bankAccountId: String(bank._id), method: "cash", paidOn: D2 }, actor);
+  const pe2 = await Expense.findById(p2.expenseId).lean<any>();
+  check("no charges: as before", pe2?.totalMinor === 9_000_00 && !(pe2?.chargesMinor));
 } catch (err) {
   failures++;
   console.error(err);

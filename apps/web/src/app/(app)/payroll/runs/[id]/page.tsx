@@ -765,11 +765,7 @@ export default function PayrollRunPage({ params }: { params: Promise<{ id: strin
                     {(p.chargesMinor ?? 0) > 0 && (
                       <>
                         {" · charges "}
-                        {p.chargeExpenseId ? (
-                          <Link href={`/expenses/${p.chargeExpenseId}`} className="text-primary hover:underline">
-                            <MoneyDisplay minor={p.chargesMinor ?? 0} currency={p.currency ?? run.currency} />
-                          </Link>
-                        ) : <MoneyDisplay minor={p.chargesMinor ?? 0} currency={p.currency ?? run.currency} />}
+                        <MoneyDisplay minor={p.chargesMinor ?? 0} currency={p.currency ?? run.currency} />
                       </>
                     )}
                     {p.reversalReason ? ` · reversed: ${p.reversalReason}` : ""}

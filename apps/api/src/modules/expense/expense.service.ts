@@ -397,12 +397,6 @@ async function refusePayrollExpense(orgId: string, doc: unknown, what: string): 
 }
 
 function refuseBillExpense(doc: unknown): void {
-  // The bank's charges on a payment (2026-12-11): they go with that payment.
-  if (isPaymentCharge(doc)) {
-    const on = chargedOnOf(doc);
-    const number = String((doc as { expenseNumber?: string }).expenseNumber ?? "This expense");
-    throw new AppError("CONFLICT", `${number} is the bank's charges on ${on?.number || "a payment"} — change or clear the charges there.`);
-  }
   // The reversal of a cancelled purchase (2026-12-10): it goes with the cancellation.
   if (isCancellationReversal(doc)) {
     const number = String((doc as { expenseNumber?: string }).expenseNumber ?? "This expense");
@@ -708,154 +702,30 @@ export async function placeExpenseInBank(orgId: string, id: unknown): Promise<vo
 /** The expense as saved, its line in its account brought into line first. */
 async function syncedDTO(orgId: string, id: unknown): Promise<ExpenseDTO> {
   await syncExpenseLine(orgId, id);
-  await syncExpenseCharge(orgId, id);
   const doc = await Expense.findOne({ _id: id, organizationId: orgId }).populate("departmentId", "name");
   return toDTO(doc as unknown as ExpenseDoc);
 }
 
-/* ── The bank's charges on a payment (2026-12-11) ───────────────────────────
+/* ── The bank's charges on its payment (2026-12-11; one expense since 2026-12-12) ──────────────────────
  *
- * The user: "we can mark charges … when we edit, and at payroll record payment". What the bank took on top of a
- * payment is not the expense itself: it is spending of its own, filed under Bank fees → Bank charges, paid from the
- * same account on the same day — so the account shows two lines going out, as the statement does. One Bank Charges
- * expense per payment (source "payment_charge", keyed by the payment), made, changed and removed only with it.
+ * The user: charges typed when it is paid are part of the same expense, not one of their own. They sit inside its
+ * amount and total — so its one line in the account, the reports, payables and budgets all carry them — and
+ * `chargesMinor` says how much of it they are. VAT is worked out on the rest only: the bank charged none.
  */
 
-export const isPaymentCharge = (doc: unknown): boolean => (doc as { source?: { kind?: string } }).source?.kind === "payment_charge";
-
-/** On a Bank Charges expense: the payment it was charged on, from its key. */
-function chargedOnOf(doc: unknown): ExpenseDTO["chargedOn"] {
-  if (!isPaymentCharge(doc)) return undefined;
-  const key = String((doc as { source?: { key?: string } }).source?.key ?? "");
-  const number = String((doc as { expenseNumber?: string }).expenseNumber ?? "").replace(/-BC$/, "");
-  const [kind, id, paymentId] = key.split(":");
-  if (kind === "expense" && id) return { kind: "expense", id, number };
-  if (kind === "payroll" && id) return { kind: "payroll", id, number: paymentId || number };
-  return undefined;
+function chargeView(doc: unknown): Pick<ExpenseDTO, "chargesMinor"> {
+  const charges = Number((doc as { chargesMinor?: number }).chargesMinor) || 0;
+  return charges > 0 ? { chargesMinor: charges } : {};
 }
 
-function chargeView(doc: unknown): Pick<ExpenseDTO, "chargesMinor" | "paymentCharge" | "chargedOn"> {
-  const d = doc as { chargesMinor?: number; paymentChargeId?: unknown; expenseNumber?: string };
-  const charges = Number(d.chargesMinor) || 0;
-  return {
-    ...(charges > 0 ? { chargesMinor: charges } : {}),
-    ...(d.paymentChargeId ? { paymentCharge: { id: String(d.paymentChargeId), number: `${d.expenseNumber}-BC` } } : {}),
-    ...(isPaymentCharge(doc) ? { chargedOn: chargedOnOf(doc) } : {}),
-  };
-}
-
-/** What a payment's Bank Charges expense should say. */
-export interface WantedCharge {
-  amountMinor: number;
-  currency: string;
-  date: Date;
-  bankAccountId: string | null;
-  paymentMethod?: string;
-  reference: string;
-  /** Its number: the payment's, with "-BC". */
-  number: string;
-  description: string;
-  by: { id: unknown; name: string };
-  departmentId?: unknown;
-  notes: string;
-}
-
-/**
- * Brings one payment's Bank Charges expense into line: made, changed, or gone (with its line in the account) when
- * there are none. Answers it, or null. Throws when its line was reconciled against a statement and would have to move.
- */
-export async function syncPaymentCharge(orgId: string, key: string, want: WantedCharge | null): Promise<{ id: string; number: string } | null> {
-  const have = await Expense.findOne({ organizationId: new Types.ObjectId(orgId), "source.kind": "payment_charge", "source.key": key });
-  const h = have as unknown as Record<string, any> | null;
-  if (!want || !(want.amountMinor > 0)) {
-    if (have && h) {
-      const line = h.bankTransactionId;
-      await assertDebitMovable(orgId, line);
-      await have.deleteOne();
-      if (line) await syncDebitLine(orgId, line, null);
-    }
-    return null;
-  }
-  const acc: Record<string, unknown> = { paymentMethod: want.paymentMethod, paymentAccount: "" };
-  if (want.bankAccountId) await applyExpenseAccount(orgId, acc, want.bankAccountId);
-  const fields = {
-    description: want.description.slice(0, 500),
-    expenseDate: want.date, paidOn: want.date,
-    amountMinor: want.amountMinor, taxPct: 0, taxMinor: 0, totalMinor: want.amountMinor, taxInclusive: false,
-    currency: want.currency,
-    bankAccountId: acc.bankAccountId ?? null, paymentAccount: String(acc.paymentAccount ?? ""),
-    ...(want.paymentMethod ? { paymentMethod: want.paymentMethod } : {}),
-    reference: want.reference.slice(0, 120),
-    ...(want.departmentId ? { departmentId: want.departmentId } : {}),
-    notes: want.notes,
-  };
-  if (have && h) {
-    const moved = h.totalMinor !== want.amountMinor || h.currency !== want.currency
-      || new Date(h.paidOn).getTime() !== want.date.getTime() || String(h.bankAccountId ?? "") !== String(fields.bankAccountId ?? "");
-    if (moved && h.bankTransactionId) await assertDebitMovable(orgId, h.bankTransactionId);
-    Object.assign(h, fields);
-    await have.save();
-    await syncExpenseLine(orgId, have._id);
-    return { id: String(have._id), number: String(h.expenseNumber) };
-  }
-  const cat = await resolveExpenseCategory(orgId, "bank_fees", "bank_charges");
-  let made;
-  try {
-    made = await Expense.create({
-      organizationId: new Types.ObjectId(orgId), expenseNumber: want.number,
-      category: cat.category, categoryName: cat.categoryName, subcategory: cat.subcategory, subcategoryName: cat.subcategoryName,
-      ...fields,
-      submittedById: want.by.id, submittedByName: want.by.name || "finance",
-      status: "approved", approvedById: want.by.id, approvedByName: want.by.name || "finance", approvedAt: new Date(),
-      source: { kind: "payment_charge", key },
-    });
-  } catch (err) {
-    if ((err as { code?: number }).code === 11000) throw new AppError("CONFLICT", `${want.number} exists already — check it before giving charges again`);
-    throw err;
-  }
-  await syncExpenseLine(orgId, made._id);
-  return { id: String(made._id), number: want.number };
-}
-
-/** Refused before an expense is saved when its charges' line would have to move and a statement was reconciled against it. */
-async function assertChargeMovable(orgId: string, doc: { isModified(paths: string[]): boolean }, force = false): Promise<void> {
-  const d = doc as unknown as Record<string, any>;
-  if (!d.paymentChargeId) return;
-  if (!force && !doc.isModified(["chargesMinor", "paidOn", "bankAccountId", "currency", "status"])) return;
-  const charge = await Expense.findOne({ _id: d.paymentChargeId, organizationId: new Types.ObjectId(orgId) }).select("bankTransactionId expenseNumber").lean<any>();
-  if (charge?.bankTransactionId) {
-    try {
-      await assertDebitMovable(orgId, charge.bankTransactionId);
-    } catch (err) {
-      throw new AppError("CONFLICT", `Its charges (${charge.expenseNumber}): ${(err as Error).message}`);
-    }
-  }
-}
-
-/**
- * An expense's charges brought into line with it: while it is paid (and not voided, rejected or waiting to be let in
- * late) and has charges, its Bank Charges expense says them; otherwise there is none. Never throws — what could not be
- * done is said on the expense.
- */
-export async function syncExpenseCharge(orgId: string, id: unknown): Promise<void> {
-  const doc = await Expense.findOne({ _id: id, organizationId: orgId }).lean<any>();
-  if (!doc || isPaymentCharge(doc)) return;
-  const charges = Number(doc.chargesMinor) || 0;
-  if (!charges && !doc.paymentChargeId) return;
-  const live = charges > 0 && doc.paidOn && !["voided", "rejected"].includes(doc.status) && !isLatePending(doc.lateEntry);
-  try {
-    const made = await syncPaymentCharge(orgId, `expense:${String(doc._id)}`, live ? {
-      amountMinor: charges, currency: doc.currency ?? "AED", date: new Date(doc.paidOn),
-      bankAccountId: doc.bankAccountId ? String(doc.bankAccountId) : null, paymentMethod: doc.paymentMethod,
-      reference: String(doc.reference || doc.expenseNumber), number: `${doc.expenseNumber}-BC`,
-      description: `Bank charges — ${doc.expenseNumber}${doc.description ? ` · ${doc.description}` : ""}`,
-      by: { id: doc.submittedById ?? doc.approvedById, name: doc.submittedByName ?? "" },
-      departmentId: doc.departmentId, notes: `The bank's charges on paying ${doc.expenseNumber}.`,
-    } : null);
-    await Expense.updateOne({ _id: doc._id }, { $set: { paymentChargeId: made ? new Types.ObjectId(made.id) : null } });
-  } catch (err) {
-    await Expense.updateOne({ _id: doc._id }, { $set: { bankNote: `Charges not put in: ${(err as Error).message}`.slice(0, 300) } });
-  }
+/** Its charges set to `next`: its amount and total move by the difference. Not saved. */
+function setCharges(d: Record<string, unknown>, next: number): void {
+  const prev = Number(d.chargesMinor) || 0;
+  const delta = Math.max(0, Math.round(next)) - prev;
+  if (!delta) return;
+  d.amountMinor = (Number(d.amountMinor) || 0) + delta;
+  d.totalMinor = (Number(d.totalMinor) || 0) + delta;
+  d.chargesMinor = prev + delta;
 }
 
 export async function createExpense(
@@ -872,11 +742,15 @@ export async function createExpense(
   // gets stored is the same either way — net in amountMinor, gross in
   // totalMinor — so nothing downstream has to know which was typed.
   const taxInclusive = input.taxInclusive ?? false;
-  const { netMinor, taxMinor, totalMinor } = computeExpenseTax(
+  const taxed = computeExpenseTax(
     input.amountMinor,
     input.taxPct ?? 0,
     taxInclusive,
   );
+  // The bank's charges on paying it (2026-12-12): inside its amount and total, with no VAT on them.
+  const charges = Math.max(0, Math.round(input.chargesMinor ?? 0));
+  const { taxMinor } = taxed;
+  const netMinor = taxed.netMinor + charges, totalMinor = taxed.totalMinor + charges;
   const expenseNumber = await nextNumber(orgId, "expense", "EXP-");
 
   const mileage = input.mileage
@@ -911,6 +785,7 @@ export async function createExpense(
     taxInclusive,
     taxMinor,
     totalMinor,
+    chargesMinor: charges,
     currency: input.currency ?? "AED",
     ...(await (async () => {
       const acc: Record<string, unknown> = { paymentMethod: input.paymentMethod, paymentAccount: input.paymentAccount ?? "" };
@@ -919,7 +794,6 @@ export async function createExpense(
     })()),
     paymentMethod: input.paymentMethod,
     reference: input.reference ?? "",
-    chargesMinor: input.chargesMinor ?? 0,
     dueDate: input.dueDate ? new Date(input.dueDate) : undefined,
     submittedById: new Types.ObjectId(userId),
     submittedByName: user.name,
@@ -1000,7 +874,6 @@ export async function updateExpense(
     await applyExpenseAccount(orgId, d, input.bankAccountId);
   }
   if (input.reference !== undefined) d.reference = input.reference;
-  if (input.chargesMinor !== undefined) d.chargesMinor = input.chargesMinor;
   // Clearable: an empty string means "no date to meet", which is a real answer
   // and different from not mentioning the field at all.
   if (input.dueDate !== undefined) d.dueDate = input.dueDate ? new Date(input.dueDate) : undefined;
@@ -1054,17 +927,20 @@ export async function updateExpense(
     // What was typed, not what was stored: amountMinor holds the net, so an
     // edit that only changes the rate has to start from the gross again when
     // the claim was entered tax-inclusive, or the figure would shrink each time.
+    // Its charges are not part of what was typed (2026-12-12): taken off first, put back on after.
+    const charges = Number(d.chargesMinor) || 0;
     const typed =
       input.amountMinor ??
-      (inclusive ? ((doc.totalMinor as number) ?? 0) : ((doc.amountMinor as number) ?? 0));
+      ((inclusive ? ((doc.totalMinor as number) ?? 0) : ((doc.amountMinor as number) ?? 0)) - charges);
 
     const r = computeExpenseTax(typed, tax, inclusive);
-    doc.amountMinor = r.netMinor;
+    doc.amountMinor = r.netMinor + charges;
     doc.taxPct = tax;
     doc.set("taxInclusive", inclusive);
     doc.taxMinor = r.taxMinor;
-    doc.totalMinor = r.totalMinor;
+    doc.totalMinor = r.totalMinor + charges;
   }
+  if (input.chargesMinor !== undefined) setCharges(d, input.chargesMinor);
 
   if (input.mileage !== undefined) {
     d.mileage = input.mileage
@@ -1088,7 +964,6 @@ export async function updateExpense(
     refuseVoucherPaid(doc, "given another amount or currency");
   }
   if (onVoucher(doc) && doc.isModified(["chargesMinor"])) refuseVoucherPaid(doc, "given charges");
-  await assertChargeMovable(orgId, doc);
   // Its statement date typed while editing (2026-11-07): not on a line a reconciliation dated — that one is its own.
   const typedStatement = (input as { statementDate?: string | null }).statementDate;
   if (typedStatement !== undefined) {
@@ -1218,7 +1093,6 @@ export async function voidExpense(orgId: string, id: string): Promise<ExpenseDTO
   await refusePayrollExpense(orgId, doc, "voided");
   doc.status = "voided";
   await assertDebitMovable(orgId, (doc as unknown as { bankTransactionId?: unknown }).bankTransactionId);
-  await assertChargeMovable(orgId, doc);
   await doc.save();
   await withdrawLateFor(orgId, "expense", doc._id);
   // An HRMS purchase request's: HRMS hears it is cancelled (2026-12-10) — sent, not waited for.
@@ -1271,13 +1145,11 @@ export async function deleteExpense(
 export async function removeExpense(orgId: string, id: string): Promise<string> {
   const doc = await Expense.findOne({ _id: id, organizationId: orgId });
   if (!doc) throw new AppError("NOT_FOUND", "Expense not found");
-  if (isCancellationReversal(doc) || isCancellationCharge(doc) || isPaymentCharge(doc)) refuseBillExpense(doc);
+  if (isCancellationReversal(doc) || isCancellationCharge(doc)) refuseBillExpense(doc);
   refuseVoucherPaid(doc, "deleted");
   // Its line in the bank goes with it — not once a bank statement was reconciled against it.
   const line = (doc as unknown as { bankTransactionId?: unknown }).bankTransactionId;
   await assertDebitMovable(orgId, line);
-  // …and the bank's charges on its payment (2026-12-11), with theirs.
-  await syncPaymentCharge(orgId, `expense:${String(doc._id)}`, null);
   await doc.deleteOne();
   if (line) await syncDebitLine(orgId, line, null);
   await withdrawLateFor(orgId, "expense", doc._id);
@@ -1338,11 +1210,11 @@ async function applyPayment(orgId: string, doc: { isModified(paths: string[]): b
   if (input.paymentAccount !== undefined) d.paymentAccount = input.paymentAccount;
   await applyExpenseAccount(orgId, d, input.bankAccountId);
   if (input.reference !== undefined) d.reference = input.reference;
-  if (input.chargesMinor !== undefined) d.chargesMinor = input.chargesMinor;
+  // The bank's charges on paying it (2026-12-12): inside its amount and total.
+  if (input.chargesMinor !== undefined) setCharges(d, input.chargesMinor);
   // The money that went has its bank or cheque reference (2026-11-18) — not needed for cash.
   if (checks.reference) requireReference(d.paymentMethod as string | undefined, d.reference);
   if (d.bankTransactionId && doc.isModified(["totalMinor", "paidOn", "bankAccountId", "currency"])) await assertDebitMovable(orgId, d.bankTransactionId);
-  await assertChargeMovable(orgId, doc);
 }
 
 /**
@@ -1366,10 +1238,12 @@ export async function recordProcurementPayment(
   }
   assertNotWaiting(doc, "marked paid");
   const d = doc as unknown as Record<string, unknown>;
-  if (input.amountMinor && input.amountMinor !== d.totalMinor) {
-    const approved = Number(d.totalMinor) || 0;
+  // What it cost, without the bank's charges (those come with the payment below).
+  const held = Number(d.chargesMinor) || 0;
+  if (input.amountMinor && input.amountMinor !== (Number(d.totalMinor) || 0) - held) {
+    const approved = (Number(d.totalMinor) || 0) - held;
     const { netMinor, taxMinor, totalMinor } = computeExpenseTax(input.amountMinor, Number(d.taxPct) || 0, Boolean(d.taxInclusive));
-    Object.assign(d, { amountMinor: netMinor, taxMinor, totalMinor });
+    Object.assign(d, { amountMinor: netMinor + held, taxMinor, totalMinor: totalMinor + held });
     const cur = String(d.currency ?? "AED");
     const by = (await User.findById(userId).select("name").lean<{ name?: string }>())?.name || "finance";
     d.notes = [String(d.notes ?? ""), `Paid ${cur} ${(totalMinor / 100).toFixed(2)} — approved ${cur} ${(approved / 100).toFixed(2)} (${by}).`].filter(Boolean).join("\n");
@@ -1432,7 +1306,6 @@ export async function markExpenseUnpaid(orgId: string, id: string): Promise<Expe
   // An approved purchase not paid after all waits for its payment again (2026-10-26) — its receipts stay on it.
   if (isProcurement(doc) && doc.status === "approved") doc.status = "draft";
   await assertDebitMovable(orgId, (doc as unknown as { bankTransactionId?: unknown }).bankTransactionId);
-  await assertChargeMovable(orgId, doc, true);
   await doc.save();
   return syncedDTO(orgId, doc._id);
 }

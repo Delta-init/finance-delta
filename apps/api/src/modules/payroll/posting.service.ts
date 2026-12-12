@@ -59,11 +59,13 @@ export async function postPayrollExpense(
       description: `Payroll ${run.runNumber} · ${run.period} · ${payment.allocations.length} people`,
       // The day it was paid. Reports count it in its payroll month by a rule (payroll-month.ts), not by this date.
       expenseDate: payment.paidOn,
-      amountMinor: payment.amountMinor,
+      // With the bank's charges on the transfer (2026-12-12): one expense, as its one line in the account.
+      amountMinor: payment.amountMinor + ((payment as { chargesMinor?: number }).chargesMinor ?? 0),
       // Payroll carries no input tax to reclaim, so gross equals net here.
       taxPct: 0,
       taxMinor: 0,
-      totalMinor: payment.amountMinor,
+      totalMinor: payment.amountMinor + ((payment as { chargesMinor?: number }).chargesMinor ?? 0),
+      chargesMinor: (payment as { chargesMinor?: number }).chargesMinor ?? 0,
       // The payment's: a month paid in dirhams and rupees posts one expense in each.
       currency: payment.currency || run.currency,
       paymentAccount: payment.bankAccountName,

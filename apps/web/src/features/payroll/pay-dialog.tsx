@@ -439,7 +439,7 @@ export function PayDialog({
                         type="number" min="0" step="0.01" placeholder="0.00"
                         value={cur.charges}
                         onChange={(e) => set(active, { charges: e.target.value })}
-                        title="What the bank took on top — recorded as a Bank Charges expense, paid from the same account"
+                        title="What the bank took on top — added to this payment's line in the account and its expense, not to anybody's pay"
                       />
                     </div>
                   </div>

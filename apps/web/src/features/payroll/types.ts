@@ -247,9 +247,8 @@ export interface RunPayment {
   /** Its account's, which is everybody it paid. Absent from an older API: the run's. */
   currency?: string;
   amountMinor: number;
-  /** The bank's charges on it (2026-12-11), and the Bank Charges expense carrying them. */
+  /** The bank's charges on it (2026-12-12): in its bank line and expense, on top of the pay. */
   chargesMinor?: number;
-  chargeExpenseId?: string | null;
   payslipCount: number;
   /** Of them, how many it paid in full — the others it paid part of. Absent from an older API: all of them. */
   finishedCount?: number;

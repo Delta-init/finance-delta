@@ -61,6 +61,8 @@ export interface PaymentVoucherLine {
   amountMinor: number;
   /** What it still owed once this voucher was made. */
   leftMinor: number;
+  /** Paid already, on its own line, and joined into this transfer (2026-12-12): how it had been paid. Voided, it is paid so again. */
+  joined?: { paidOn: string; paymentMethod: string; accountName: string; reference: string };
 }
 
 export interface PaymentVoucher {
@@ -109,6 +111,8 @@ export const payableExpenseQuerySchema = z.object({
   /** Only this currency — the account's. */
   currency: z.string().length(3).optional(),
   q: z.string().trim().max(80).optional(),
+  /** "1": the expenses paid already on their own line that a voucher may join into its one transfer (2026-12-12). */
+  paid: z.enum(["1"]).optional(),
 });
 export type PayableExpenseQuery = z.infer<typeof payableExpenseQuerySchema>;
 
@@ -128,4 +132,6 @@ export interface PayableExpense {
   awaitingPayment: boolean;
   submittedByName: string;
   departmentName?: string;
+  /** Paid already on its own line (asked with paid=1): how. On a voucher it is joined in, in full. */
+  paid?: { paidOn: string; paymentMethod: string; accountName: string; reference: string };
 }

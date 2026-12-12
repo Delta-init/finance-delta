@@ -12,7 +12,7 @@ import { BankTransaction } from "../banking/bank-transaction.model";
 import { recalculateRunningBalances } from "../banking/banking.service";
 import { assertDebitMovable } from "../banking/money-out";
 import { Expense } from "../expense/expense.model";
-import { resolveAttachments, settleFromVouchers } from "../expense/expense.service";
+import { resolveAttachments, settleFromVouchers, syncExpenseLine } from "../expense/expense.service";
 import { paymentAccountsOf } from "../invoice/payment-bank";
 import { requireReference } from "../invoice/payment-reference";
 import { isLatePending } from "../late-entry/late-entry.model";
@@ -32,6 +32,11 @@ import { PaymentVoucherModel, type PaymentVoucherDoc } from "./payment-voucher.m
  * What it may pay: an approved expense, or an approved purchase request waiting for its payment, that still owes
  * money, in the account's currency — not a bill's expense, a payroll payment's, a PSP fee or one HRMS sent already
  * paid (each is paid its own way). It needs its receipt, and its bank reference unless it was cash.
+ *
+ * Joined (the user, 2026-12-12: "put several paid ones under one bank transfer"): an expense paid already, on its own
+ * line, may go on a voucher in full — its own line leaves the account and the voucher's one line carries it, as the
+ * bank shows one transfer. Not once its line was reconciled, nor one paid on a statement line it took on. Voided, it is
+ * paid again as it was, on a line of its own.
  *
  * A voucher is not edited. Voided, with a reason: its line leaves the account, each expense owes again what the
  * voucher paid, and a purchase with nothing else paid on it waits for payment again. Not once a bank statement was
@@ -110,6 +115,7 @@ function toDTO(doc: PaymentVoucherDoc, line: LineView | undefined, vendorName?: 
     lines: (d.lines ?? []).map((l: any) => ({
       expenseId: String(l.expenseId), expenseNumber: l.expenseNumber, description: l.description ?? "", categoryName: l.categoryName ?? "",
       expenseTotalMinor: Number(l.expenseTotalMinor) || 0, amountMinor: Number(l.amountMinor) || 0, leftMinor: Number(l.leftMinor) || 0,
+      ...(l.joined ? { joined: { paidOn: dateOnly(l.joined.paidOn), paymentMethod: l.joined.paymentMethod ?? "", accountName: l.joined.accountName ?? "", reference: l.joined.reference ?? "" } } : {}),
     })),
     attachments: (d.attachments ?? []).map((a: any) => ({
       name: a.name, url: a.url, ...(a.key ? { key: a.key } : {}), ...(a.size ? { size: a.size } : {}), ...(a.mimeType ? { mimeType: a.mimeType } : {}),
@@ -191,6 +197,7 @@ export async function getVoucher(orgId: string, id: string): Promise<PaymentVouc
 
 /** The expenses a new voucher may pay: oldest first, in one currency when asked, searched by number or description. */
 export async function payableExpenses(orgId: string, query: PayableExpenseQuery): Promise<PayableExpense[]> {
+  if (query.paid) return joinableExpenses(orgId, query);
   const filter: Record<string, unknown> = payableFilter(orgId);
   if (query.currency) filter.currency = query.currency.toUpperCase();
   const or = searchOr(query.q, ["expenseNumber", "description", "submittedByName", "categoryName"]);
@@ -205,6 +212,68 @@ export async function payableExpenses(orgId: string, query: PayableExpenseQuery)
     paidMinor: paidSoFar(e), leftMinor: leftOf(e), awaitingPayment: isWaitingPurchase(e) && paidSoFar(e) === 0,
     submittedByName: e.submittedByName ?? "", ...(e.departmentId?.name ? { departmentName: e.departmentId.name } : {}),
   }));
+}
+
+// ── Paid already, joined into one transfer (2026-12-12) ──────────────────────────────────────────────────────
+
+/** Why this paid expense can't be joined into a voucher — null when it can. `line`: its own line in the account. */
+function notJoinable(e: any, line: any): string | null {
+  const kind = String(e.source?.kind ?? "");
+  if (OWN_WAY[kind]) return OWN_WAY[kind]!;
+  if (e.status !== "approved") return `is ${e.status || "not approved"}`;
+  if (!e.paidOn) return "is not paid";
+  if ((e.voucherPayments ?? []).length) return "is paid on a voucher already";
+  if (isLatePending(e.lateEntry)) return "was entered late and is waiting for a manager";
+  if (line?.isReconciled && !line.pettyCash) return "has its line reconciled against a bank statement — reopen that reconciliation first";
+  if (line && (line.adopted === true || line.source === "import")) return "was paid on a statement line from the bank — that line is the bank's own";
+  return null;
+}
+
+/** The expenses' own lines, with whether each account is petty cash (a tin's count can be redone). */
+async function ownLines(orgId: string, expenses: any[]): Promise<Map<string, any>> {
+  const ids = expenses.map((e) => e.bankTransactionId).filter(Boolean);
+  if (!ids.length) return new Map();
+  const lines = await BankTransaction.find({ _id: { $in: ids }, organizationId: oid(orgId) }).select("accountId isReconciled adopted source").lean<any[]>();
+  const petty = new Set((await BankAccount.find({ _id: { $in: lines.map((l) => l.accountId) }, accountType: "petty_cash" }).select("_id").lean<any[]>()).map((a) => String(a._id)));
+  return new Map(lines.map((l) => [String(l._id), { ...l, pettyCash: petty.has(String(l.accountId)) }]));
+}
+
+async function joinableExpenses(orgId: string, query: PayableExpenseQuery): Promise<PayableExpense[]> {
+  const filter: Record<string, unknown> = {
+    organizationId: oid(orgId), status: "approved", paidOn: { $ne: null }, "source.kind": { $nin: OWN_WAY_KINDS },
+    "voucherPayments.0": { $exists: false }, "lateEntry.state": { $ne: "pending" },
+  };
+  if (query.currency) filter.currency = query.currency.toUpperCase();
+  const or = searchOr(query.q, ["expenseNumber", "description", "submittedByName", "categoryName", "reference"]);
+  if (or) filter.$and = [{ $or: or }];
+  const rows = await Expense.find(filter).sort({ paidOn: -1, _id: -1 }).limit(300)
+    .select("expenseNumber description category categoryName expenseDate currency totalMinor status source.kind submittedByName departmentId paidOn paymentMethod paymentAccount reference bankTransactionId lateEntry")
+    .populate("departmentId", "name").lean<any[]>();
+  const payroll = await payrollPosted(orgId, rows.map((r) => r._id));
+  const lines = await ownLines(orgId, rows);
+  return rows.filter((r) => !payroll.has(String(r._id)) && !notJoinable(r, lines.get(String(r.bankTransactionId ?? "")))).map((e) => ({
+    id: String(e._id), expenseNumber: e.expenseNumber, description: e.description ?? "", categoryName: e.categoryName || e.category || "",
+    expenseDate: dateOnly(e.expenseDate), currency: e.currency ?? "AED", totalMinor: Number(e.totalMinor) || 0,
+    paidMinor: 0, leftMinor: Number(e.totalMinor) || 0, awaitingPayment: false,
+    submittedByName: e.submittedByName ?? "", ...(e.departmentId?.name ? { departmentName: e.departmentId.name } : {}),
+    paid: { paidOn: dateOnly(e.paidOn), paymentMethod: e.paymentMethod ?? "", accountName: e.paymentAccount ?? "", reference: e.reference ?? "" },
+  }));
+}
+
+/** A joined expense paid again as it was, on a line of its own (voided voucher, or a voucher not made after all). */
+async function unjoin(orgId: string, expenseId: unknown, joined: any): Promise<void> {
+  await Expense.updateOne({ _id: expenseId, organizationId: oid(orgId) }, {
+    $set: {
+      paidOn: joined.paidOn, paymentMethod: joined.paymentMethod || undefined, bankAccountId: joined.bankAccountId ?? null,
+      paymentAccount: joined.accountName ?? "", reference: joined.reference ?? "", bankTransactionId: null,
+    },
+  });
+  await syncExpenseLine(orgId, expenseId);
+  if (joined.statementDate) {
+    const e = await Expense.findById(expenseId).select("bankTransactionId").lean<any>();
+    await Expense.updateOne({ _id: expenseId }, { $set: { statementDate: joined.statementDate } });
+    if (e?.bankTransactionId) await BankTransaction.updateOne({ _id: e.bankTransactionId }, { $set: { statementDate: joined.statementDate } });
+  }
 }
 
 // ── Its line in Banking ───────────────────────────────────────────────────────────────────────────────────────
@@ -260,9 +329,27 @@ export async function createVoucher(orgId: string, userId: string, input: Create
   const expenses = await Expense.find({ _id: { $in: ids.map(oid) }, organizationId: oid(orgId) }).lean<any[]>();
   const byId = new Map(expenses.map((e) => [String(e._id), e]));
   const payroll = await payrollPosted(orgId, expenses.map((e) => e._id));
+  const own = await ownLines(orgId, expenses.filter((e) => e.paidOn));
   const plan = input.lines.map((l) => {
     const e = byId.get(l.expenseId);
     if (!e) throw new AppError("NOT_FOUND", "One of the expenses was not found");
+    // Paid already on its own line: joined into this transfer, in full (2026-12-12).
+    if (e.paidOn && !(e.voucherPayments ?? []).length) {
+      const why = payroll.has(String(e._id)) ? OWN_WAY.payroll! : notJoinable(e, own.get(String(e.bankTransactionId ?? "")));
+      if (why) throw new AppError("CONFLICT", `${e.expenseNumber} ${why} — take it off the voucher`);
+      if (String(e.currency ?? "AED") !== currency) {
+        throw new AppError("CONFLICT", `${e.expenseNumber} is in ${e.currency}, ${account.accountName} in ${currency} — it can't join this transfer`);
+      }
+      const total = Number(e.totalMinor) || 0;
+      if (l.amountMinor !== total || l.costMinor !== undefined) {
+        throw new AppError("VALIDATION_ERROR", `${e.expenseNumber} is paid already — it joins the transfer in full, ${formatMoney(total, currency)}`);
+      }
+      const joined = {
+        paidOn: e.paidOn, paymentMethod: e.paymentMethod ?? "", bankAccountId: e.bankAccountId ?? null, accountName: e.paymentAccount ?? "",
+        reference: e.reference ?? "", statementDate: e.statementDate ?? null,
+      };
+      return { e, amountMinor: total, cost: null, total, leftMinor: 0, wasAwaiting: false, joined };
+    }
     const why = payroll.has(String(e._id)) ? OWN_WAY.payroll! : notPayable(e);
     if (why) throw new AppError("CONFLICT", `${e.expenseNumber} ${why} — take it off the voucher`);
     if (String(e.currency ?? "AED") !== currency) {
@@ -281,7 +368,7 @@ export async function createVoucher(orgId: string, userId: string, input: Create
     if (l.amountMinor > owes) {
       throw new AppError("VALIDATION_ERROR", `${e.expenseNumber} owes ${formatMoney(owes, currency)} — ${formatMoney(l.amountMinor, currency)} is more than that`);
     }
-    return { e, amountMinor: l.amountMinor, cost, total, leftMinor: owes - l.amountMinor, wasAwaiting: isWaitingPurchase(e) };
+    return { e, amountMinor: l.amountMinor, cost, total, leftMinor: owes - l.amountMinor, wasAwaiting: isWaitingPurchase(e), joined: null as any };
   });
   const totalMinor = plan.reduce((n, p) => n + p.amountMinor, 0);
 
@@ -296,6 +383,7 @@ export async function createVoucher(orgId: string, userId: string, input: Create
     lines: plan.map((p) => ({
       expenseId: p.e._id, expenseNumber: p.e.expenseNumber, description: p.e.description ?? "", categoryName: p.e.categoryName || p.e.category || "",
       expenseTotalMinor: p.total, amountMinor: p.amountMinor, leftMinor: p.leftMinor, wasAwaiting: p.wasAwaiting,
+      ...(p.joined ? { joined: p.joined } : {}),
     })),
     attachments, notes: input.notes ?? "", createdById: oid(userId), createdByName: user.name ?? "",
   });
@@ -304,8 +392,19 @@ export async function createVoucher(orgId: string, userId: string, input: Create
   // Its line, then each expense. Nothing here is one transaction, so what was done is undone if a later step fails —
   // an expense somebody else paid in the same moment refuses its update, and the voucher is not left half made.
   const applied: Types.ObjectId[] = [];
+  const released: typeof plan = [];
   let lineId: Types.ObjectId | null = null;
   try {
+    // The joined ones first: each leaves its own line — only if nobody changed it a moment ago.
+    for (const p of plan.filter((x) => x.joined)) {
+      const freed = await Expense.updateOne(
+        { _id: p.e._id, organizationId: oid(orgId), status: "approved", paidOn: p.e.paidOn, totalMinor: p.total, "voucherPayments.0": { $exists: false } },
+        { $unset: { paidOn: "" } },
+      );
+      if (!freed.matchedCount) throw new AppError("CONFLICT", `${p.e.expenseNumber} was changed a moment ago — check it and make the voucher again`);
+      released.push(p);
+      await syncExpenseLine(orgId, p.e._id);
+    }
     lineId = await writeLine(orgId, v);
     await PaymentVoucherModel.updateOne({ _id: doc._id }, { $set: { bankTransactionId: lineId } });
     for (const p of plan) {
@@ -349,6 +448,8 @@ export async function createVoucher(orgId: string, userId: string, input: Create
       }
     }
     if (lineId) await removeLine(orgId, { bankTransactionId: lineId, bankAccountId: account._id });
+    // The joined ones paid again as they were.
+    for (const p of released) await unjoin(orgId, p.e._id, p.joined);
     await PaymentVoucherModel.deleteOne({ _id: doc._id });
     throw err;
   }
@@ -389,6 +490,12 @@ export async function voidVoucher(orgId: string, id: string, input: VoidPaymentV
     await settleFromVouchers(orgId, l.expenseId, { backToWaiting: Boolean(l.wasAwaiting) || waited.has(String(l.expenseId)) });
   }
   await removeLine(orgId, { bankTransactionId: v.bankTransactionId, bankAccountId: v.bankAccountId });
+  // Joined ones are paid again as they were, each on a line of its own — unless something else paid them since.
+  for (const l of (v.lines ?? []) as any[]) {
+    if (!l.joined) continue;
+    const e = await Expense.findOne({ _id: l.expenseId, organizationId: oid(orgId) }).select("paidOn voucherPayments status").lean<any>();
+    if (e && !e.paidOn && !(e.voucherPayments ?? []).length && e.status === "approved") await unjoin(orgId, l.expenseId, l.joined);
+  }
   await PaymentVoucherModel.updateOne({ _id: doc._id }, { $set: { bankTransactionId: null, bankNote: "" } });
   return getVoucher(orgId, id);
 }

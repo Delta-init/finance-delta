@@ -23,6 +23,21 @@ const voucherLineSchema = new Schema(
     leftMinor: { type: Number, default: 0 },
     /** An approved purchase that was waiting for payment (a draft): voided with nothing else paid on it, it waits again. */
     wasAwaiting: { type: Boolean, default: false },
+    /**
+     * Paid already on its own line and joined into this transfer (the user, 2026-12-12: "put several paid ones under
+     * one bank transfer"): how it had been paid. Its own line left the account; voided, it is paid so again.
+     */
+    joined: {
+      type: new Schema({
+        paidOn: { type: Date, required: true },
+        paymentMethod: { type: String, default: "" },
+        bankAccountId: { type: Schema.Types.ObjectId, default: null },
+        accountName: { type: String, default: "" },
+        reference: { type: String, default: "" },
+        statementDate: { type: Date, default: null },
+      }, { _id: false }),
+      default: undefined,
+    },
   },
   { _id: false },
 );

@@ -140,6 +140,12 @@ export default function PaymentVoucherPage({ params }: { params: Promise<{ id: s
                     <Link href={`/expenses/${l.expenseId}`} className="font-medium text-primary hover:underline">{l.expenseNumber}</Link>
                     <p className="max-w-md break-words">{l.description}</p>
                     {l.categoryName && <p className="text-xs text-foreground-muted">{l.categoryName}</p>}
+                    {l.joined && (
+                      <p className="text-xs text-foreground-muted">
+                        Joined — paid {l.joined.paidOn}{l.joined.accountName ? ` from ${l.joined.accountName}` : ""}{l.joined.reference ? ` (${l.joined.reference})` : ""}
+                        {voided ? ", paid so again" : ", its own line folded into this one"}
+                      </p>
+                    )}
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums text-foreground-muted">{formatMoney(l.expenseTotalMinor, v.currency)}</td>
                   <td className={`px-3 py-2 text-right font-medium tabular-nums ${voided ? "text-foreground-muted line-through" : ""}`}>{formatMoney(l.amountMinor, v.currency)}</td>

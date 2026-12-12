@@ -22,7 +22,7 @@ import { useBankAccounts } from "@/features/banking/api";
 import { useOrganization } from "@/features/organization/api";
 import { VendorPicker } from "@/features/vendors/VendorPicker";
 import { useVendor } from "@/features/vendors/api";
-import { useCreatePaymentVoucher, usePayableExpenses } from "@/features/payment-vouchers/api";
+import { useCreatePaymentVoucher, useJoinableExpenses, usePayableExpenses } from "@/features/payment-vouchers/api";
 
 /**
  * A new payment voucher (the user, 2026-12-10: three purchases approved one by one, paid to the shop in a single
@@ -79,6 +79,7 @@ function NewVoucher() {
   }, [method, org, accounts.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const account = accounts.find((a) => a.id === accountId);
   const currency = account?.currency;
+  const pickedAccountName = account?.accountName ?? "";
 
   // What the payment covers. `pay` holds what is typed per expense; `cost` what a waiting purchase actually cost.
   const payable = usePayableExpenses(currency);
@@ -88,6 +89,22 @@ function NewVoucher() {
   const [cost, setCost] = useState<Record<string, string>>({});
   const [find, setFind] = useState("");
   const [spread, setSpread] = useState("");
+  // Paid already, each on its own line — joined into this one transfer, in full (2026-12-12).
+  const [findPaid, setFindPaid] = useState("");
+  const [paidQuery, setPaidQuery] = useState("");
+  useEffect(() => { const t = setTimeout(() => setPaidQuery(findPaid.trim()), 300); return () => clearTimeout(t); }, [findPaid]);
+  const joinable = useJoinableExpenses(currency, paidQuery);
+  const [joined, setJoined] = useState<Map<string, PayableExpense>>(new Map());
+  useEffect(() => { setJoined(new Map()); }, [currency]);
+  function toggleJoined(e: PayableExpense) {
+    const next = new Map(joined);
+    if (next.has(e.id)) next.delete(e.id);
+    else next.set(e.id, e);
+    setJoined(next);
+  }
+  const joinedList = [...joined.values()];
+  const joinedMinor = joinedList.reduce((n, e) => n + e.totalMinor, 0);
+  const paidRows = [...joinedList.filter((e) => !(joinable.data ?? []).some((r) => r.id === e.id)), ...(joinable.data ?? [])];
 
   const totalOf = (e: PayableExpense) => (e.awaitingPayment && cost[e.id] !== undefined ? typedMinor(cost[e.id]) : e.totalMinor);
   const owes = (e: PayableExpense) => Math.max(0, totalOf(e) - e.paidMinor);
@@ -149,7 +166,7 @@ function NewVoucher() {
     ? rows.filter((e) => [e.expenseNumber, e.description, e.categoryName, e.submittedByName, e.departmentName ?? ""].some((s) => s.toLowerCase().includes(q)))
     : rows;
   const lines = rows.filter((e) => ticked.has(e.id));
-  const totalMinor = lines.reduce((n, e) => n + typedMinor(pay[e.id]), 0);
+  const totalMinor = lines.reduce((n, e) => n + typedMinor(pay[e.id]), 0) + joinedMinor;
   const over = lines.filter((e) => typedMinor(pay[e.id]) > owes(e));
   const empty = lines.filter((e) => !typedMinor(pay[e.id]));
   const partly = lines.filter((e) => typedMinor(pay[e.id]) > 0 && typedMinor(pay[e.id]) < owes(e));
@@ -186,7 +203,7 @@ function NewVoucher() {
     : !paidOn ? "Pick the payment date"
     : paidOn > today() ? "The payment date is in the future"
     : needsReference && !reference.trim() ? "Type the bank or cheque reference"
-    : !lines.length ? "Tick the expenses this payment covers"
+    : !lines.length && !joinedList.length ? "Tick the expenses this payment covers"
     : empty.length ? `Type what was paid on ${empty[0]!.expenseNumber}, or untick it`
     : over.length ? `${over[0]!.expenseNumber} owes ${formatMoney(owes(over[0]!), currency)} — less than what is typed`
     : uploading ? "The receipt is still uploading"
@@ -209,7 +226,7 @@ function NewVoucher() {
           expenseId: e.id,
           amountMinor: typedMinor(pay[e.id]),
           ...(e.awaitingPayment && cost[e.id] !== undefined && typedMinor(cost[e.id]) !== e.totalMinor ? { costMinor: typedMinor(cost[e.id]) } : {}),
-        })),
+        })).concat(joinedList.map((e) => ({ expenseId: e.id, amountMinor: e.totalMinor }))),
       });
       toast.success(`${made.voucherNumber} saved — ${formatMoney(made.totalMinor, made.currency)} out of ${made.bankAccountName}`);
       router.push(`/payment-vouchers/${made.id}`);
@@ -412,11 +429,78 @@ function NewVoucher() {
         {rows.length >= 300 && <p className="text-xs text-foreground-muted">The 300 oldest are listed — pay these first, or find one by its number.</p>}
       </div>
 
+      {/* Paid already — joined into this transfer (2026-12-12) */}
+      {currency && (
+        <div className="space-y-3 rounded-lg border border-border bg-surface p-5">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold">Paid already — join into this transfer</h2>
+              <p className="max-w-2xl text-xs text-foreground-muted">
+                Expenses in {currency} recorded as paid one by one, when the bank shows them as this one transfer. Ticked, each joins in full: its own line
+                leaves the account and this voucher&rsquo;s one line carries it. Voiding the voucher gives each its own payment back. Not listed: ones
+                reconciled against a statement, payroll, bills, and ones on a voucher already.
+              </p>
+            </div>
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-foreground-subtle" />
+              <Input value={findPaid} onChange={(e) => setFindPaid(e.target.value)} placeholder="Find a paid expense…" className="w-56 pl-8" />
+            </div>
+          </div>
+          {joinable.isLoading ? (
+            <div className="flex items-center gap-2 py-6 text-sm text-foreground-muted"><Loader2 className="h-4 w-4 animate-spin" /> Loading paid expenses…</div>
+          ) : joinable.isError ? (
+            <p className="py-4 text-sm text-danger">The paid expenses could not be loaded — the finance server may still be updating.</p>
+          ) : paidRows.length === 0 ? (
+            <p className="py-4 text-sm text-foreground-muted">{paidQuery ? `No paid expense matches “${paidQuery}”.` : `No paid expense in ${currency} can be joined.`}</p>
+          ) : (
+            <div className="max-h-[420px] overflow-auto rounded-lg border border-border">
+              <table className="w-full min-w-[720px] text-sm">
+                <thead className="sticky top-0">
+                  <tr className="bg-surface-muted text-left text-xs font-medium uppercase tracking-wide text-foreground-muted">
+                    <th className="w-10 px-3 py-2" />
+                    <th className="px-3 py-2">Expense</th>
+                    <th className="px-3 py-2">Paid</th>
+                    <th className="px-3 py-2 text-right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {paidRows.map((e) => {
+                    const on = joined.has(e.id);
+                    const moves = on && e.paid?.accountName && pickedAccountName && e.paid.accountName !== pickedAccountName;
+                    return (
+                      <tr key={e.id} className={cn(on && "bg-primary-50")}>
+                        <td className="px-3 py-2 align-top"><Checkbox checked={on} onChange={() => toggleJoined(e)} aria-label={`Join ${e.expenseNumber}`} /></td>
+                        <td className="px-3 py-2 align-top">
+                          <Link href={`/expenses/${e.id}`} target="_blank" className="font-medium text-primary hover:underline">{e.expenseNumber}</Link>
+                          <p className="max-w-md break-words">{e.description}</p>
+                          <p className="text-xs text-foreground-muted">{[e.categoryName, e.departmentName, e.submittedByName].filter(Boolean).join(" · ")}</p>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 align-top text-foreground-muted">
+                          {e.paid?.paidOn}
+                          <p className="text-xs">{[e.paid?.accountName, e.paid?.reference].filter(Boolean).join(" · ")}</p>
+                          {moves && <p className="text-xs text-warning">moves to {pickedAccountName}, on {paidOn}</p>}
+                        </td>
+                        <td className="px-3 py-2 text-right align-top tabular-nums">{formatMoney(e.totalMinor, e.currency)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {joinedList.length > 0 && (
+            <p className="text-xs text-foreground-muted">
+              {joinedList.length} paid {joinedList.length === 1 ? "expense" : "expenses"} joined — {formatMoney(joinedMinor, currency)} of this transfer
+            </p>
+          )}
+        </div>
+      )}
+
       {/* The total, and saving */}
       <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-4 shadow-sm">
         <div>
           <p className="text-xs text-foreground-muted">
-            {lines.length ? `${lines.length} ${lines.length === 1 ? "expense" : "expenses"} on this voucher` : "Nothing ticked yet"}
+            {lines.length + joinedList.length ? `${lines.length + joinedList.length} ${lines.length + joinedList.length === 1 ? "expense" : "expenses"} on this voucher${joinedList.length ? ` (${joinedList.length} paid already, joined)` : ""}` : "Nothing ticked yet"}
             {partly.length > 0 && ` · ${partly.map((e) => e.expenseNumber).join(", ")} ${partly.length === 1 ? "stays" : "stay"} part paid`}
           </p>
           <p className="text-xl font-semibold tabular-nums">{formatMoney(totalMinor, currency ?? "AED")}</p>

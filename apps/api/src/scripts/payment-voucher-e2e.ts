@@ -279,6 +279,55 @@ const sum = await pv.voucherSummary(org, paymentVoucherQuerySchema.parse({}));
 check("the cards: four standing for 1,680.00, five voided", sum.count === 4 && sum.voided === 5 && sum.byCurrency[0]?.totalMinor === 45_000 + 90_000 + 30_000 + 3_000, j(sum));
 check("a voucher that isn't this organization's is not found", !(await refused(pv.getVoucher(String(new Types.ObjectId()), v4.id), /not found/)));
 
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+step("11. Paid ones joined into one transfer (2026-12-12)");
+const paidOwn = async (description: string, total: number, reference: string, accountId = bank) => {
+  const id = await expense(description, total);
+  await ex.markExpensePaid(org, id, { paidOn: D2, paymentMethod: "bank_transfer", bankAccountId: String(accountId), reference } as never);
+  return id;
+};
+const lineOfExp = async (id: string) => (await Expense.findById(id).lean<any>())?.bankTransactionId;
+const sumOf = async (acc: Types.ObjectId) => (await linesIn(acc)).reduce((t, l: any) => t + l.amountMinor, 0);
+const w1 = await paidOwn("Monitor", 50_000, "FT-W1");
+const w2 = await paidOwn("Keyboard", 7_500, "FT-W2");
+const w3 = await paidOwn("Mouse", 2_500, "FT-W3", tin);
+const own1 = await lineOfExp(w1);
+await db.collection("banktransactions").updateOne({ _id: own1 }, { $set: { statementDate: new Date(D2) } });
+await Expense.updateOne({ _id: w1 }, { $set: { statementDate: new Date(D2) } });
+const wOpen = await expense("Cables", 1_000);
+const toJoin = await pv.payableExpenses(org, payableExpenseQuerySchema.parse({ currency: "AED", paid: "1" }));
+check("the paid ones are listed to join, with how they were paid", [w1, w2, w3].every((id) => toJoin.some((e) => e.id === id))
+  && toJoin.find((e) => e.id === w1)?.paid?.reference === "FT-W1" && toJoin.find((e) => e.id === w3)?.paid?.accountName === "Office Petty Cash", j(toJoin.map((e) => [e.expenseNumber, e.paid])));
+check("…not the unpaid one, nor a voucher-paid one", !toJoin.some((e) => e.id === wOpen) && !toJoin.some((e) => e.id === cable));
+check("a paid one can't join in part", !(await refused(pv.createVoucher(org, String(me), voucher([{ expenseId: w1, amountMinor: 40_000 }])), /joins the transfer in full, AED 500\.00/)));
+const reconciledOne = await paidOwn("Chair mat", 900, "FT-RC");
+await db.collection("banktransactions").updateOne({ _id: await lineOfExp(reconciledOne) }, { $set: { isReconciled: true } });
+check("one whose line was reconciled: refused, and not listed", !(await refused(pv.createVoucher(org, String(me), voucher([{ expenseId: reconciledOne, amountMinor: 900 }])), /reconciled against a bank statement/))
+  && !(await pv.payableExpenses(org, payableExpenseQuerySchema.parse({ currency: "AED", paid: "1" }))).some((e) => e.id === reconciledOne));
+check("a payroll payment's: refused", !(await refused(pv.createVoucher(org, String(me), voucher([{ expenseId: ofPayroll, amountMinor: 5_000 }])), /payroll payment/)));
+const bankBefore = await sumOf(bank), tinBefore = await sumOf(tin);
+const bankCountBefore = (await linesIn(bank)).length;
+const jv = await pv.createVoucher(org, String(me), voucher([
+  { expenseId: w1, amountMinor: 50_000 }, { expenseId: w2, amountMinor: 7_500 }, { expenseId: w3, amountMinor: 2_500 }, { expenseId: wOpen, amountMinor: 1_000 },
+], { reference: "FT-JOINED" }));
+check("one voucher, 610.00: three paid ones joined + one unpaid", jv.totalMinor === 61_000 && jv.lines.filter((l) => l.joined).length === 3 && !jv.lines.find((l) => l.expenseId === wOpen)?.joined, j(jv.lines));
+check("…their own lines left the accounts — one line for the transfer", !(await db.collection("banktransactions").findOne({ _id: own1 }))
+  && (await linesIn(bank)).length === bankCountBefore - 2 + 1 && (await linesIn(tin)).every((l: any) => !String(l.description).includes("Mouse")), j((await linesIn(bank)).map((l: any) => [l.description, l.amountMinor])));
+check("…ADCB out by the unpaid 10.00 more plus the tin's 25.00 moved over; the tin back by 25.00", (await sumOf(bank)) === bankBefore - 1_000 - 2_500 && (await sumOf(tin)) === tinBefore + 2_500, j([bankBefore, await sumOf(bank), tinBefore, await sumOf(tin)]));
+const w1Now = await get(w1);
+check("each is paid on the voucher now: its line, the voucher's reference", (w1Now as any).bankTransactionId === undefined || String((await Expense.findById(w1).lean<any>())?.bankTransactionId) === jv.bankLine?.id, j(w1Now));
+check("…and no longer listed to join", !(await pv.payableExpenses(org, payableExpenseQuerySchema.parse({ currency: "AED", paid: "1" }))).some((e) => [w1, w2, w3].includes(e.id)));
+check("the voucher says how each had been paid", jv.lines.find((l) => l.expenseId === w1)?.joined?.reference === "FT-W1" && jv.lines.find((l) => l.expenseId === w3)?.joined?.accountName === "Office Petty Cash");
+await pv.voidVoucher(org, jv.id, voidPaymentVoucherSchema.parse({ reason: "joined the wrong ones" }), String(me));
+const rejoined = await Promise.all([w1, w2, w3].map((id) => Expense.findById(id).lean<any>()));
+check("voided: each paid again as it was — date, account, reference", rejoined.every((e) => e?.paidOn && new Date(e.paidOn).toISOString().slice(0, 10) === D2 && e.bankTransactionId)
+  && rejoined[0]?.reference === "FT-W1" && String(rejoined[2]?.bankAccountId) === String(tin), j(rejoined.map((e) => [e?.expenseNumber, e?.paidOn, e?.reference, String(e?.bankAccountId)])));
+check("…each on a line of its own again; the accounts as before", (await sumOf(bank)) === bankBefore && (await sumOf(tin)) === tinBefore, j([bankBefore, await sumOf(bank), tinBefore, await sumOf(tin)]));
+const relined = await db.collection("banktransactions").findOne({ _id: rejoined[0]?.bankTransactionId });
+check("…its statement date back on it", new Date(rejoined[0]?.statementDate).toISOString().slice(0, 10) === D2 && new Date(relined?.statementDate).toISOString().slice(0, 10) === D2, j([rejoined[0]?.statementDate, relined?.statementDate]));
+check("…the unpaid one owes again", !(await Expense.findById(wOpen).lean<any>())?.paidOn);
+check("…and the paid ones can be joined again", (await pv.payableExpenses(org, payableExpenseQuerySchema.parse({ currency: "AED", paid: "1" }))).filter((e) => [w1, w2, w3].includes(e.id)).length === 3);
+
 console.log(`\n${failures ? "\x1b[31m" : "\x1b[32m"}${checks - failures}/${checks} checks passed\x1b[0m`);
 await mongoose.disconnect();
 process.exit(failures ? 1 : 0);

@@ -53,6 +53,16 @@ export function usePayableExpenses(currency: string | undefined) {
   });
 }
 
+/** Expenses paid already on their own line that a voucher may join into its one transfer (2026-12-12) — latest paid first. */
+export function useJoinableExpenses(currency: string | undefined, q: string) {
+  return useQuery({
+    queryKey: [...KEY, "joinable", currency ?? "", q],
+    queryFn: () => api.get<PayableExpense[]>(`payment-vouchers/payable${qs({ currency, paid: "1", ...(q ? { q } : {}) })}`),
+    enabled: !!currency,
+    retry: false,
+  });
+}
+
 export function useCreatePaymentVoucher() {
   const qc = useQueryClient();
   return useMutation({

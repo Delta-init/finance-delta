@@ -423,7 +423,7 @@ export default function BankAccountPage({ params }: { params: Promise<{ id: stri
 
       {/* The picked dates' totals (the user, 2026-11-16: "when we select a date range, that range's sum also shows in
           the stats"). In, out and net follow every filter; the balances are the account's own at each end. */}
-      {(hasRange || narrowed) && !periodMissing && (account.accountType === "petty_cash" || tab !== "reconciliations") && (
+      {(hasRange || narrowed) && !periodMissing && (account.accountType === "petty_cash" || (tab !== "reconciliations" && tab !== "ledger")) && (
         <div className="space-y-2">
           <p className="text-sm font-semibold text-foreground">
             {rangeLabel}
@@ -534,7 +534,7 @@ export default function BankAccountPage({ params }: { params: Promise<{ id: stri
       {/* Transactions, and — for a bank account — its Reconciliations (2026-10-23), each in its own tab. */}
       {account.accountType !== "petty_cash" && (
         <div className="flex w-fit gap-1 rounded-lg border border-border bg-surface p-1 text-sm" role="tablist">
-          {([["transactions", "Transactions"], ["reconciliations", "Reconciliations"]] as const).map(([key, label]) => (
+          {([["transactions", "Transactions"], ["ledger", "Ledger"], ["reconciliations", "Reconciliations"]] as const).map(([key, label]) => (
             <button
               key={key}
               type="button"
@@ -552,6 +552,9 @@ export default function BankAccountPage({ params }: { params: Promise<{ id: stri
 
       {account.accountType !== "petty_cash" && tab === "reconciliations" ? (
         <ReconciliationsTab accountId={id} />
+      ) : account.accountType !== "petty_cash" && tab === "ledger" ? (
+        // Oldest first, In and Out apart, the balance carried down — as petty cash's book (2026-12-12).
+        <CashBook account={account} ledger />
       ) : (<>
       {/* Transactions */}
       <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface p-3">

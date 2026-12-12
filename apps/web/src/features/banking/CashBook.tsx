@@ -3,7 +3,7 @@
 import { LateBadge } from "@/features/late-entries/LateReason";
 import { useState } from "react";
 import { useUrlPage, useUrlParam } from "@/lib/url-state";
-import { ArrowLeftRight, Calculator, Link2, Link2Off, Paperclip, Pencil, Plus, Trash2, Wallet, X } from "lucide-react";
+import { ArrowLeftRight, BookOpen, Calculator, Link2, Link2Off, Paperclip, Pencil, Plus, Trash2, Wallet, X } from "lucide-react";
 import { formatMoney, type BankAccount, type BankTransaction } from "@delta/shared";
 import { Button } from "@/components/ui/button";
 import { ExportButton } from "@/components/ui/export-button";
@@ -51,7 +51,7 @@ import { toDmy } from "@/lib/dates";
  * column would need a minus sign to tell them apart in a spreadsheet too.
  * Numbers stay numbers so Excel can total them.
  */
-const EXPORT_COLUMNS = (account: BankAccount): ExportColumn<BankTransaction>[] => [
+const EXPORT_COLUMNS = (account: BankAccount, ledger = false): ExportColumn<BankTransaction>[] => [
   { header: "Date", value: (t) => toDmy(t.date) },
   { header: "Description", value: (t) => t.description },
   { header: "Reference", value: (t) => t.reference ?? "" },
@@ -62,14 +62,19 @@ const EXPORT_COLUMNS = (account: BankAccount): ExportColumn<BankTransaction>[] =
   { header: "Subcategory", value: (t) => t.category?.subcategoryName ?? "" },
   { header: "Linked to", value: (t) => t.matches.map((m) => m.referenceNumber).join(" ") },
   { header: "Receipts", value: (t) => t.attachments.length },
-  { header: "Counted", value: (t) => (t.isReconciled ? "yes" : "") },
+  { header: ledger ? "Reconciled" : "Counted", value: (t) => (t.isReconciled ? "yes" : "") },
   { header: "Notes", value: (t) => t.notes ?? "" },
 ];
 
 /** The server caps a page at 100. */
 const PAGE_SIZE = 100;
 
-export function CashBook({ account }: { account: BankAccount }) {
+/**
+ * `ledger`: a bank or PSP account's Ledger tab (2026-12-12, the user: "a tab where we see it as a ledger, as petty
+ * cash has") — the same book, called a ledger, with no cash count: its lines are reconciled against statements.
+ */
+export function CashBook({ account, ledger = false }: { account: BankAccount; ledger?: boolean }) {
+  const bookName = ledger ? "Ledger" : "Cash book";
   const { can } = useCan();
   const canWrite = can("banking:write");
   const remove = useDeleteBankTransaction(account.id);
@@ -134,8 +139,8 @@ export function CashBook({ account }: { account: BankAccount }) {
   return (
     <div className="rounded-lg border border-border bg-surface">
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-5 py-3">
-        <Wallet className="h-4 w-4 text-foreground-muted" />
-        <h2 className="text-sm font-semibold">Cash book</h2>
+        {ledger ? <BookOpen className="h-4 w-4 text-foreground-muted" /> : <Wallet className="h-4 w-4 text-foreground-muted" />}
+        <h2 className="text-sm font-semibold">{bookName}</h2>
         <span className="text-xs text-foreground-muted">
           Opening balance {formatMoney(account.openingBalanceMinor, account.currency)} on{" "}
           {toDmy(account.openingDate)}
@@ -154,7 +159,7 @@ export function CashBook({ account }: { account: BankAccount }) {
             <ArrowLeftRight className="mr-1.5 h-3.5 w-3.5" /> Transfer
           </Button>
         )}
-        {can("banking:reconcile") && (
+        {!ledger && can("banking:reconcile") && (
           <Button size="sm" variant="outline" onClick={() => setCounting(true)}>
             <Calculator className="mr-1.5 h-3.5 w-3.5" /> Count cash
           </Button>
@@ -209,9 +214,9 @@ export function CashBook({ account }: { account: BankAccount }) {
           <ExportButton<BankTransaction>
             resource={`bank-accounts/${account.id}/transactions`}
             params={filters}
-            columns={EXPORT_COLUMNS(account)}
-            filename={`cash-book-${account.accountName.replace(/[^a-zA-Z0-9._-]/g, "-")}`}
-            title={`Cash book — ${account.accountName}`}
+            columns={EXPORT_COLUMNS(account, ledger)}
+            filename={`${ledger ? "ledger" : "cash-book"}-${account.accountName.replace(/[^a-zA-Z0-9._-]/g, "-")}`}
+            title={`${bookName} — ${account.accountName}`}
             disabled={total === 0}
           />
         </div>
@@ -341,9 +346,9 @@ export function CashBook({ account }: { account: BankAccount }) {
                     {tx.isReconciled && (
                       <span
                         className="mr-2 text-[11px] text-foreground-subtle"
-                        title="Covered by a cash count. Changing it means the count below no longer matches — take it again."
+                        title={ledger ? "Reconciled against a bank statement." : "Covered by a cash count. Changing it means the count below no longer matches — take it again."}
                       >
-                        counted
+                        {ledger ? "reconciled" : "counted"}
                       </span>
                     )}
                     {canWrite && (
@@ -495,7 +500,7 @@ export function CashBook({ account }: { account: BankAccount }) {
       />
       <TransferDialog account={account} line={transferLine} open={transferOpen} onClose={() => setTransferOpen(false)} />
 
-      <CashCountDialog account={account} open={counting} onClose={() => setCounting(false)} />
+      {!ledger && <CashCountDialog account={account} open={counting} onClose={() => setCounting(false)} />}
 
       {receipts && (
         <EntryReceipts

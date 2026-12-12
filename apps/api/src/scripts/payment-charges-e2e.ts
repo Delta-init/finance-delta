@@ -16,6 +16,7 @@
  *
  * Run through scripts/payment-charges-e2e.sh (throwaway mongod, no .env anywhere).
  */
+import { PayrollRun } from "../modules/payroll/payroll-run.model";
 import mongoose, { Types } from "mongoose";
 
 const uri = process.env.MONGODB_URI ?? "";
@@ -179,6 +180,38 @@ try {
   await BankTransaction.updateOne({ externalId: `payroll:${run2.id}:${q.paymentId}` }, { $set: { isReconciled: false } });
   await payments.reversePayment(org, run2.id, q.paymentId, "Wrong account");
   check("refused on a reversed payment", !(await refused(payments.setPaymentCharges(org, { runId: run2.id, paymentId: q.paymentId }, 5_00), /reversed/i)));
+
+  /* ── 7 ── */
+  step("7. A reversal made by mistake, undone (undo-payroll-reversal.ts)");
+  const { undoPayrollReversal } = await import("./undo-payroll-reversal");
+  const { mkdtempSync } = await import("node:fs");
+  const backupDir = mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/undo-rev-`);
+  const run3 = await manual.createManualRun(org, { period: "2026-09", lines: [{ name: "Employee Four", grossMinor: 4_500_00 }, { name: "Employee Five", grossMinor: 1_000_00 }] }, actor);
+  await payments.approveRun(org, run3.id, actor);
+  const balBefore = await balance();
+  const u = await payments.payRun(org, run3.id, { bankAccountId: String(bank._id), method: "bank_transfer", paidOn: D2, reference: "WPS-U", chargesMinor: 5_00 }, actor);
+  const balPaid = await balance();
+  await payments.reversePayment(org, run3.id, u.paymentId, "some mistake");
+  check("reversed: balance back where it was", (await balance()) === balBefore);
+  const runNo = (await PayrollRun.findById(run3.id).lean<any>())!.runNumber;
+  const dry = await undoPayrollReversal({ run: runNo, payment: u.paymentId, write: false });
+  const r3 = await PayrollRun.findById(run3.id).lean<any>();
+  check("a dry run says what it would do and writes nothing", dry.ok && dry.lines.some((l) => /delete the reversal line/.test(l)) && !!r3.payments[0].reversedAt && (await balance()) === balBefore, j(dry.lines));
+  await BankTransaction.updateOne({ externalId: `payroll-reversal:${run3.id}:${u.paymentId}` }, { $set: { isReconciled: true } });
+  check("refused while its reversal line is reconciled", !(await undoPayrollReversal({ run: runNo, payment: u.paymentId, write: true, backupDir })).ok);
+  await BankTransaction.updateOne({ externalId: `payroll-reversal:${run3.id}:${u.paymentId}` }, { $set: { isReconciled: false } });
+  const done = await undoPayrollReversal({ run: runNo, payment: u.paymentId, write: true, backupDir });
+  check("undone, with a backup", done.ok && !!done.backupFile, j(done));
+  check("the reversal line is gone; its Out line stays", !(await BankTransaction.exists({ externalId: `payroll-reversal:${run3.id}:${u.paymentId}` }))
+    && (await BankTransaction.findOne({ externalId: `payroll:${run3.id}:${u.paymentId}` }).lean<any>())?.amountMinor === -5_505_00);
+  check("the balance is as when it was paid", (await balance()) === balPaid, `${balPaid} vs ${await balance()}`);
+  const v3 = await payroll.getRun(org, run3.id);
+  check("the payment stands; everybody paid again; run paid", !(v3.payments[0] as any).reversedAt && v3.lines.every((l: any) => l.amountPaidMinor === l.payableMinor) && v3.status === "paid", j({ s: v3.status, l: v3.lines.map((l: any) => [l.amountPaidMinor, l.status]) }));
+  const ue = await Expense.findById(u.expenseId).lean<any>();
+  check("its expense approved again, 5,505", ue?.status === "approved" && ue?.totalMinor === 5_505_00 && !ue?.rejectedReason, j(ue));
+  check("a second undo is refused (not reversed)", !(await undoPayrollReversal({ run: runNo, payment: u.paymentId, write: true, backupDir })).ok);
+  await payments.reversePayment(org, run3.id, u.paymentId, "real bounce");
+  check("it can be reversed again afterwards", (await balance()) === balBefore && !!(await PayrollRun.findById(run3.id).lean<any>())!.payments[0].reversedAt);
 } catch (err) {
   failures++;
   console.error(err);

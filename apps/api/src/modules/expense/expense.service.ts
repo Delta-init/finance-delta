@@ -832,6 +832,16 @@ export async function updateExpense(
   scope: Scope,
   late?: LateActor,
 ): Promise<ExpenseDTO> {
+  // A payroll payment's expense: its charges are the payment's (2026-12-12) — set there, into its one line and this
+  // expense; the rest of the edit then goes on as usual.
+  if (input.chargesMinor !== undefined) {
+    const cur = await Expense.findOne({ _id: id, organizationId: orgId }).select("chargesMinor source expenseNumber").lean<any>();
+    if (cur && (Number(cur.chargesMinor) || 0) !== input.chargesMinor && (await payrollPaymentOf(orgId, cur))) {
+      assertOwned(scope, (await Expense.findById(id).select("submittedById").lean<any>())?.submittedById, "Expense");
+      const { setPaymentCharges } = await import("../payroll/payment.service");
+      await setPaymentCharges(orgId, { expenseId: String(cur._id) }, input.chargesMinor);
+    }
+  }
   const doc = await Expense.findOne({ _id: id, organizationId: orgId }).populate("departmentId", "name");
   if (!doc) throw new AppError("NOT_FOUND", "Expense not found");
   refuseBillExpense(doc);

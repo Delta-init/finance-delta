@@ -260,6 +260,18 @@ export function useReversePayment(runId: string) {
   });
 }
 
+/** The bank's charges on a recorded payment (2026-12-12): set, changed, or 0 to take them off. */
+export function useSetPaymentCharges(runId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ paymentId, chargesMinor }: { paymentId: string; chargesMinor: number }) =>
+      api.post<{ paymentId: string; chargesMinor: number; totalMinor: number }>(
+        `payroll/runs/${runId}/payments/${paymentId}/charges`, { chargesMinor },
+      ),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: KEY }),
+  });
+}
+
 // ── People: earned vs cost ───────────────────────────────────────────────────
 
 export function usePeopleReport(params: { from: string; to: string; departmentId?: string; search?: string }) {

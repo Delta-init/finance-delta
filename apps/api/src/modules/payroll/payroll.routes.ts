@@ -3,7 +3,7 @@ import { authenticate } from "../../middleware/auth";
 import { requirePermission } from "../../middleware/rbac";
 import { validateBody } from "../../middleware/validate";
 import {
-  addAdjustmentsSchema, holdLineSchema, importRunSchema, payRunSchema, returnRunSchema, reversePaymentSchema,
+  addAdjustmentsSchema, holdLineSchema, importRunSchema, payRunSchema, paymentChargesSchema, returnRunSchema, reversePaymentSchema,
   createManualRunSchema, addManualLinesSchema, updateManualLineSchema, undoPullSchema, correctSlabsSchema,
 } from "./payroll.schemas";
 import { withReference } from "@delta/shared";
@@ -63,6 +63,7 @@ router.post("/runs/:id/pay", requirePermission("payroll:pay"), validateBody(with
 // Retrying a lost acknowledgement moves no money, so it sits with write.
 router.post("/runs/:id/payments/:paymentId/retry-sync", requirePermission("payroll:write"), c.retrySync);
 // Reversing moves money back, so it sits with pay rather than write.
+router.post("/runs/:id/payments/:paymentId/charges", requirePermission("payroll:pay"), validateBody(paymentChargesSchema), c.setPaymentCharges);
 router.post("/runs/:id/payments/:paymentId/reverse", requirePermission("payroll:pay"), validateBody(reversePaymentSchema), c.reversePayment);
 
 export default router;

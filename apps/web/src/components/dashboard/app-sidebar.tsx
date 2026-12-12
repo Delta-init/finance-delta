@@ -38,7 +38,8 @@ import {
   ClipboardCheck,
   Coins,
   UserPlus,
-  type LucideIcon, MailCheck, Clock, FileCheck2, ScrollText, Stamp, RotateCcw
+  type LucideIcon, MailCheck, Clock, FileCheck2, ScrollText, Stamp, RotateCcw,
+  CircleHelp,
 } from "lucide-react";
 import { hasPermission, type ApprovalType, type Permission } from "@delta/shared";
 import { useApprovalSummary } from "@/features/approvals/api";
@@ -205,6 +206,8 @@ const NAV: NavGroup[] = [
       // A tin is a bank account underneath, and finding it meant knowing that.
       // The people who keep one do not think of it as a bank account.
       { href: "/petty-cash", label: "Petty Cash", icon: WalletMinimal, enabled: true, permission: "banking:read" },
+      // Money in before anybody said whose it is — held as a liability until allocated (2026-12-12).
+      { href: "/unidentified-receipts", label: "Unidentified receipts", icon: CircleHelp, enabled: true, permission: "banking:read" },
       { href: "/loans", label: "Loans & Credit", icon: PiggyBank, enabled: true, permission: "loan:read" },
     ],
   },

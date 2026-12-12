@@ -35,6 +35,7 @@ type StoredPayment = {
   _id: Types.ObjectId; method: string; amountMinor: number; chargesMinor?: number; paidOn: Date; reference?: string;
   receiptNumber?: string; bankAccountId?: Types.ObjectId | null; bankTransactionId?: Types.ObjectId | null;
   bankChargesTransactionId?: Types.ObjectId | null;
+  unidentifiedReceiptId?: Types.ObjectId | null;
   bankAmountMinor?: number | null; bankCurrency?: string; bankNote?: string; lateEntry?: { state?: string } | null;
 };
 type InvoiceLike = { _id: Types.ObjectId; organizationId: Types.ObjectId; invoiceNumber: string; customerName?: string; currency?: string; payments?: unknown };
@@ -115,6 +116,11 @@ export function stampAccount(
 
 /** Whether a payment's lines may move: not once a bank statement was reconciled against either (a tin's may). */
 export async function assertLineMovable(orgId: string, p: StoredPayment | undefined | null): Promise<void> {
+  if (p?.unidentifiedReceiptId) {
+    const { UnidentifiedReceiptModel } = await import("../unidentified-receipt/unidentified-receipt.model");
+    const r = await UnidentifiedReceiptModel.findById(p.unidentifiedReceiptId).select("receiptNumber").lean<{ receiptNumber?: string }>();
+    throw new AppError("CONFLICT", `This payment was allocated from unidentified receipt ${r?.receiptNumber ?? ""} — take it back there first`.replace("  ", " "));
+  }
   for (const id of [p?.bankTransactionId, p?.bankChargesTransactionId]) {
     if (!id) continue;
     const tx = await BankTransaction.findOne({ _id: id, organizationId: oid(orgId) }).select("isReconciled accountId accountName settlement").lean<any>();
@@ -137,6 +143,8 @@ async function removeLine(orgId: string, txId: Types.ObjectId | null | undefined
 
 /** The lines a payment should have, or null: its full credit, and its charges' debit (null when it has none). */
 function wantedLines(inv: InvoiceLike, p: StoredPayment) {
+  // Allocated from an unidentified receipt (2026-12-12): the receipt's line carries it.
+  if (p.unidentifiedReceiptId) return null;
   if (!p.bankAccountId || p.bankNote || !(Number(p.bankAmountMinor) > 0)) return null;
   // Not while it waits for a manager to approve it being entered late.
   if (p.lateEntry?.state === "pending") return null;

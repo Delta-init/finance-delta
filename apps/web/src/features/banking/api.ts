@@ -571,6 +571,16 @@ export function useStatementUnmatch(accountId: string, sessionId: string) {
   });
 }
 
+/** Money in the books lack and nobody can name yet: held as an unidentified receipt (2026-12-12). */
+export function useStatementUnidentified(accountId: string, sessionId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: { skipToast: true },
+    mutationFn: (index: number) => api.post<StatementResult>(`bank-accounts/${accountId}/reconciliations/${sessionId}/statement/lines/${index}/unidentified`, {}),
+    onSuccess: () => { refreshAccount(qc); void qc.invalidateQueries({ queryKey: ["unidentified-receipts"] }); },
+  });
+}
+
 /** A line the books lack, put in them. */
 export function useStatementAdd(accountId: string, sessionId: string) {
   const qc = useQueryClient();

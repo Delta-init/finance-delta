@@ -36,6 +36,7 @@ import billRoutes from "./modules/bill/bill.routes";
 import vendorCreditRoutes from "./modules/vendor-credit/vendor-credit.routes";
 import expenseRoutes from "./modules/expense/expense.routes";
 import paymentVoucherRoutes from "./modules/payment-voucher/payment-voucher.routes";
+import unidentifiedReceiptRoutes from "./modules/unidentified-receipt/unidentified-receipt.routes";
 import refundVoucherRoutes from "./modules/refund-voucher/refund-voucher.routes";
 import expenseCategoryRoutes from "./modules/expense-category/expense-category.routes";
 import bankingRoutes from "./modules/banking/banking.routes";
@@ -141,6 +142,7 @@ async function bootstrap() {
   api.use("/expenses", expenseRoutes);
   // One payment out of a bank account for one or more approved expenses (2026-12-10).
   api.use("/payment-vouchers", paymentVoucherRoutes);
+  api.use("/unidentified-receipts", unidentifiedReceiptRoutes);
   // Money back on a purchase cancelled after it was paid (2026-12-10).
   api.use("/refund-vouchers", refundVoucherRoutes);
   api.use("/expense-categories", expenseCategoryRoutes);

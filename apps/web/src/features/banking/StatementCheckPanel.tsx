@@ -15,7 +15,7 @@ import { ApiError } from "@/lib/api";
 import { toast } from "@/lib/toast";
 import { useExpenseCategories } from "@/features/expense-categories/api";
 import { CategoryPicker, useCategoryChoice } from "@/features/expense-categories/CategoryPicker";
-import { useCheckStatement, useStatementAdd, useStatementCharge, useStatementMatch, useStatementUnmatch, useUploadStatementFile } from "./api";
+import { useCheckStatement, useStatementAdd, useStatementCharge, useStatementMatch, useStatementUnidentified, useStatementUnmatch, useUploadStatementFile } from "./api";
 import { downloadTemplate, parseStatementRows, readStatementRows } from "./statement-file";
 
 /**
@@ -45,6 +45,7 @@ export function StatementCheckPanel({ accountId, session, onChecked, onReconcile
   const upload = useUploadStatementFile(accountId, session.id);
   const run = useCheckStatement(accountId, session.id);
   const charge = useStatementCharge(accountId, session.id);
+  const unidentified = useStatementUnidentified(accountId, session.id);
   const cur = session.currency;
 
   const took = (r: { check: StatementCheck; session: ReconciliationSession }) => { setCheck(r.check); onChecked(r.session); };
@@ -80,6 +81,9 @@ export function StatementCheckPanel({ accountId, session, onChecked, onReconcile
   }
   async function recordCharge(l: StatementCheckLine) {
     try { took(await charge.mutateAsync(l.index)); toast.success("Bank charges recorded on its payment — the line matches now"); } catch (e) { fail(e, "Could not record the charge"); }
+  }
+  async function holdUnidentified(l: StatementCheckLine) {
+    try { took(await unidentified.mutateAsync(l.index)); toast.success("Held as an unidentified receipt — the line matches now; allocate it on Unidentified receipts"); } catch (e) { fail(e, "Could not record it"); }
   }
   async function takeApart(l: StatementCheckLine) {
     try { took(await unmatch.mutateAsync(l.index)); toast.success("Taken apart — matched afresh"); } catch (e) { fail(e, "Could not take it apart"); }
@@ -183,7 +187,15 @@ export function StatementCheckPanel({ accountId, session, onChecked, onReconcile
             <Section title="On the statement, not in the books" note="Money the bank shows that finance has no line for.">
               {missing.map((l) => (
                 <Row key={l.index} l={l} cur={cur} accountId={accountId}
-                  action={<Button type="button" size="sm" variant="secondary" onClick={() => setAdding(l)}>Add to books</Button>} />
+                  action={
+                    <div className="flex flex-wrap justify-end gap-1.5">
+                      {l.amountMinor > 0 && (
+                        <Button type="button" size="sm" variant="ghost" title="Money in from somebody not known yet — held as a liability until it is allocated to a payment"
+                          loading={unidentified.isPending && unidentified.variables === l.index} onClick={() => void holdUnidentified(l)}>Unidentified receipt</Button>
+                      )}
+                      <Button type="button" size="sm" variant="secondary" onClick={() => setAdding(l)}>Add to books</Button>
+                    </div>
+                  } />
               ))}
             </Section>
           )}

@@ -159,7 +159,7 @@ const CASHFLOW_LAYOUT = [
     { key: "capital", label: "Capital contributions" }, { key: "distributions", label: "Partner withdrawals and distributions" },
     { key: "loan_receipts", label: "Loan receipts" }, { key: "loan_repayments", label: "Loan repayments" },
   ] },
-  { key: "unidentified", title: "Not identified (matched to no record)", lines: [{ key: "in", label: "Money in, not identified" }, { key: "out", label: "Money out, not identified" }] },
+  { key: "unidentified", title: "Not identified (matched to no record)", lines: [{ key: "in", label: "Money in, not identified" }, { key: "out", label: "Money out, not identified" }, { key: "held", label: "Unidentified receipts — held as a liability" }, { key: "returned", label: "Unidentified receipts sent back" }] },
   { key: "flagged", title: "Marked duplicate (still in the balances)", lines: [{ key: "duplicate", label: "Lines marked duplicate" }] },
   { key: "transfers", title: "Transfers between own accounts (out of money in/out)", lines: [{ key: "in", label: "Transfers in" }, { key: "out", label: "Transfers out" }] },
 ];
@@ -201,7 +201,18 @@ function cashflowOf(data: BankData, base: string, from: string, to: string) {
   for (const l of data.lines) {
     const t = new Date(l.date).getTime();
     if (t < lo || t > hi || !l.amountMinor) continue;
-    rows.push(lineRow(l, data.accById.get(String(l.accountId)), classify(l, data.cats)));
+    const acc = data.accById.get(String(l.accountId));
+    // An unidentified receipt's line (2026-12-12): what was allocated to invoices is collections, the rest is held
+    // as a liability; money it sent back is apart too.
+    if ((l.matches ?? [])[0]?.type === "unidentified_receipt") {
+      const allocated = l.amountMinor > 0 ? (l.matches ?? []).filter((m) => m.type === "invoice").reduce((n, m) => n + (Number((m as { amountMinor?: number }).amountMinor) || 0), 0) : 0;
+      const taken = Math.min(allocated, Math.max(0, l.amountMinor));
+      if (taken > 0) rows.push({ ...lineRow(l, acc, { section: "operating", line: "collections" }), id: `${l._id}:allocated`, amountMinor: taken });
+      const rest = l.amountMinor - taken;
+      if (rest !== 0) rows.push({ ...lineRow(l, acc, { section: "unidentified", line: l.amountMinor > 0 ? "held" : "returned" }), amountMinor: rest });
+      continue;
+    }
+    rows.push(lineRow(l, acc, classify(l, data.cats)));
   }
   const before = new Date(lo - 1).toISOString().slice(0, 10);
   const open = balancesAt(data, before), close = balancesAt(data, to);
@@ -376,7 +387,10 @@ async function obligationData(orgId: string) {
     Loan.find({ organizationId: oid(orgId), type: "taken" }).lean<any[]>(),
     LoanRepayment.find({ organizationId: oid(orgId) }).lean<any[]>(),
   ]);
-  return { bills, runs, crm, cs, records, expenses, loans, repayments };
+  const { UnidentifiedReceiptModel } = await import("../unidentified-receipt/unidentified-receipt.model");
+  const receipts = await UnidentifiedReceiptModel.find({ organizationId: oid(orgId), status: { $ne: "voided" } })
+    .select("receiptNumber receivedOn accountName currency amountMinor description reference customerName status returned allocations").lean<any[]>();
+  return { bills, runs, crm, cs, records, expenses, loans, repayments, receipts };
 }
 type OblData = Awaited<ReturnType<typeof obligationData>>;
 
@@ -384,6 +398,7 @@ const OBL_LAYOUT = [
   { key: "obl", title: "Outstanding obligations", lines: [
     { key: "bills", label: "Supplier bills (unpaid and part paid)" }, { key: "salaries", label: "Approved unpaid salaries" }, { key: "commission", label: "Approved / earned unpaid commission" },
     { key: "expenses", label: "Approved unpaid expenses" }, { key: "reimbursements", label: "Employee reimbursements payable (HRMS, waiting for finance)" }, { key: "loans", label: "Loans taken — principal outstanding" },
+    { key: "unidentified", label: "Unidentified receipts — money in, sender not known yet" }, { key: "customer_advances", label: "Customer advances — money held for a customer, no invoice yet" },
   ] },
   { key: "age", title: "Ageing (by due date)", lines: BANDS.map((b) => ({ key: b.key, label: b.label })) },
   { key: "info", title: "Indicative, not added in", lines: [{ key: "vat", label: "VAT, this month so far (output − input)" }], showTotal: false },
@@ -465,6 +480,19 @@ function obligationsOf(data: OblData, base: string, asOf: string, extra: { reimb
     const owed = (Number(ln.principalMinor) || 0) - repaid;
     if (owed <= 0) continue;
     push({ id: String(ln._id), date: day(ln.startDate), number: ln.loanNumber, title: ln.counterpartyName ?? "", detail: `Loan taken, ${ln.status}${ln.interestRate ? `, ${ln.interestRate}% interest (not accrued here)` : ""}`, line: "loans", category: "Loans", amountMinor: owed, currency: base, href: `/loans/${ln._id}`, kind: "loan", originalMinor: Number(ln.principalMinor) || 0, settledMinor: repaid, creditMinor: 0 }, ln.dueDate ? new Date(ln.dueDate) : null);
+  }
+  // Unidentified receipts (2026-12-12): money in nobody has named yet — owed back or to revenue, a liability till then.
+  for (const u of data.receipts) {
+    if (new Date(u.receivedOn).getTime() > cut) continue;
+    if (u.returned?.on && new Date(u.returned.on).getTime() <= cut) continue;
+    const original = Number(u.amountMinor) || 0;
+    const allocated = ((u.allocations ?? []) as any[])
+      .filter((a) => new Date(a.allocatedAt).getTime() <= cut && !(a.reversedAt && new Date(a.reversedAt).getTime() <= cut))
+      .reduce((n, a) => n + (Number(a.amountMinor) || 0), 0);
+    const open = original - allocated;
+    if (open <= 0) continue;
+    const advance = !!u.customerName;
+    push({ id: String(u._id), date: day(u.receivedOn), number: u.receiptNumber, title: advance ? u.customerName : u.description || u.reference || "Unidentified receipt", detail: [u.accountName, u.reference, advance ? "held for this customer" : "sender not known yet"].filter(Boolean).join(" · "), line: advance ? "customer_advances" : "unidentified", category: advance ? "Customer advance" : "Unidentified receipt", amountMinor: open, currency: cur(u.currency), href: `/unidentified-receipts?open=${u._id}`, kind: "unidentified receipt", originalMinor: original, settledMinor: allocated, creditMinor: 0, status: allocated ? "Part allocated" : "Open" }, new Date(u.receivedOn));
   }
   const banded = rows.map((r) => ({ ...r, section: "age", line: r.band! }));
   const all = [...rows, ...banded, ...extra.vat];
@@ -728,10 +756,10 @@ function positionOf(base: string, cash: ReturnType<typeof cashOf>, rec: ReturnTy
   for (const r of vendorRefunds) rows.push(r);
   take(rec.rows, "apart", "proforma", (r) => r.section === "kind" && r.line === "proforma");
   take(rec.rows, "apart", "old_books", (r) => r.section === "kind" && r.line === "old_books");
-  for (const k of ["bills", "salaries", "commission", "expenses", "reimbursements", "loans"]) take(obl.rows, "owe", k, (r) => r.section === "obl" && r.line === k);
+  for (const k of ["bills", "salaries", "commission", "expenses", "reimbursements", "loans", "unidentified", "customer_advances"]) take(obl.rows, "owe", k, (r) => r.section === "obl" && r.line === k);
   const sides = sidesOf(rows, base, [
     { key: "have", title: "What the organization has and is owed", lines: [{ key: "cash", label: "Cash and bank balances (estimated available)" }, { key: "psp", label: "Pending PSP settlements" }, { key: "receivables", label: "Customer receivables — issued invoices and enrolment balances" }, { key: "advances", label: "Employee advances outstanding (calculable part)" }, { key: "vendor_refunds", label: "Owed back by vendors — purchases cancelled after payment" }] },
-    { key: "owe", title: "What the organization owes (recorded)", lines: [{ key: "bills", label: "Supplier payables" }, { key: "salaries", label: "Unpaid salaries" }, { key: "commission", label: "Unpaid commission" }, { key: "expenses", label: "Unpaid approved expenses" }, { key: "reimbursements", label: "Reimbursements payable" }, { key: "loans", label: "Loans taken (principal)" }] },
+    { key: "owe", title: "What the organization owes (recorded)", lines: [{ key: "bills", label: "Supplier payables" }, { key: "salaries", label: "Unpaid salaries" }, { key: "commission", label: "Unpaid commission" }, { key: "expenses", label: "Unpaid approved expenses" }, { key: "reimbursements", label: "Reimbursements payable" }, { key: "loans", label: "Loans taken (principal)" }, { key: "unidentified", label: "Unidentified receipts (sender not known yet)" }, { key: "customer_advances", label: "Customer advances (no invoice yet)" }] },
     { key: "apart", title: "Shown apart, not in the net", lines: [{ key: "proforma", label: "Pro-forma balances (conditional future instalments)" }, { key: "old_books", label: "Old-books receivables" }] },
   ], (sum) => [
     { key: "net", label: "Net recorded financial position", amountMinor: sum("have") - sum("owe"), strong: true },

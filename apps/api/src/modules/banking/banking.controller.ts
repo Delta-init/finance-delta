@@ -272,6 +272,12 @@ export const recordStatementDifference = asyncHandler(async (req, res) => {
   ok(res, await recordStatementDifference(org(req), req.params.id!, req.params.sessionId!, Number(req.params.index), req.auth!.userId));
 });
 
+/** POST …/statement/lines/:index/unidentified — money in the books lack, held as an unidentified receipt (2026-12-12). */
+export const statementLineUnidentified = asyncHandler(async (req, res) => {
+  const { statementLineAsUnidentified } = await import("./statement-reconcile.service");
+  ok(res, await statementLineAsUnidentified(org(req), req.params.id!, req.params.sessionId!, Number(req.params.index), req.auth!.userId));
+});
+
 /** POST …/statement/lines/:index/add { category?, subcategory? } — a line the books lack, put in them. */
 export const addStatementLine = asyncHandler(async (req, res) => {
   const { addStatementLineToBooks } = await import("./statement-reconcile.service");

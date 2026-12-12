@@ -22,6 +22,10 @@ export async function lineOwner(orgId: string, txId: unknown): Promise<string | 
   const { refundVoucherOfLine } = await import("../refund-voucher/refund-voucher.service");
   const r = await refundVoucherOfLine(orgId, id);
   if (r) return `refund voucher ${r.voucherNumber} — void the voucher to take it out`;
+  // An unidentified receipt's money in, or what it sent back (2026-12-12).
+  const { receiptOfLine } = await import("../unidentified-receipt/unidentified-receipt.service");
+  const u = await receiptOfLine(orgId, id);
+  if (u) return `unidentified receipt ${u.receiptNumber} — change it on the Unidentified receipts page`;
   const e = await Expense.findOne({ organizationId: org, bankTransactionId: id }).select("expenseNumber").lean<any>();
   if (e) return `expense ${e.expenseNumber ?? ""}`.trim();
   const b = await Bill.findOne({ organizationId: org, "payments.bankTransactionId": id }).select("billNumber").lean<any>();

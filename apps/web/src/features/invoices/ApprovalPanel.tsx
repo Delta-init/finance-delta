@@ -20,6 +20,7 @@ import { useCan } from "@/lib/use-can";
 import { useApproveInvoice, useReturnInvoice, useResubmitInvoice } from "@/features/invoices/api";
 import { EnrolmentDetailsDialog } from "@/features/invoices/EnrolmentDetailsDialog";
 import { SalespersonLink } from "@/components/split-view/salesperson-link";
+import { OpenReceiptHint } from "@/features/unidentified-receipts/OpenReceiptHint";
 
 const MODE_LABELS: Record<string, string> = { online: "Online", offline: "Offline", hybrid: "Hybrid" };
 
@@ -266,6 +267,7 @@ export function ApprovalPanel({ invoice, readOnly = false }: { invoice: Invoice;
                     placeholder={need ? "Payment reference" : "Cash — no reference needed"}
                   />
                   {twice && <p className="text-xs text-danger">The same as another payment&apos;s — each has its own.</p>}
+                  <OpenReceiptHint amountMinor={p.amountMinor} currency={invoice.currency} method={p.method} />
                 </div>
               );
             })}

@@ -112,6 +112,7 @@ router.post("/:id/reconciliations/:sessionId/statement/match", requirePermission
 router.post("/:id/reconciliations/:sessionId/statement/lines/:index/unmatch", requirePermission("banking:reconcile"), c.unmatchStatementGroup);
 router.post("/:id/reconciliations/:sessionId/statement/lines/:index/charge", requirePermission("banking:reconcile"), c.recordStatementDifference);
 router.post("/:id/reconciliations/:sessionId/statement/lines/:index/add", requirePermission("banking:reconcile"), validateBody(addStatementLineSchema), c.addStatementLine);
+router.post("/:id/reconciliations/:sessionId/statement/lines/:index/unidentified", requirePermission("banking:reconcile"), c.statementLineUnidentified);
 router.patch("/:id/reconciliations/:sessionId/details", requirePermission("banking:reconcile"), validateBody(editReconciliationSchema), c.editReconciliation);
 router.post("/:id/reconciliations/:sessionId/reopen", requirePermission("banking:reconcile"), c.reopenReconciliation);
 router.delete("/:id/reconciliations/:sessionId", requirePermission("banking:reconcile"), c.deleteReconciliation);

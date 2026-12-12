@@ -7,7 +7,7 @@ const transactionMatchSchema = new Schema(
     // transfer appears on the bank statement and has to be matchable against
     // the run that caused it, or every payroll month leaves an unexplained
     // debit in reconciliation.
-    type: { type: String, enum: ["invoice", "bill", "expense", "payroll"], required: true },
+    type: { type: String, enum: ["invoice", "bill", "expense", "payroll", "unidentified_receipt"], required: true },
     referenceId: { type: String, required: true },
     referenceNumber: { type: String, required: true },
     amountMinor: { type: Number, required: true },

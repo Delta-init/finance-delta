@@ -133,6 +133,9 @@ const paymentSubSchema = new Schema(
     bankNote: { type: String, default: "" },
     /** The day the bank statement shows it: typed in, or from reconciling its line (2026-11-07). */
     statementDate: { type: Date, default: null },
+    /** Allocated from an unidentified receipt (2026-12-12): the money came in before the payment was recorded, so the
+        receipt's line is its line and it has none of its own. Taken back on the receipt's page. */
+    unidentifiedReceiptId: { type: Schema.Types.ObjectId, default: null },
     /** Typed in late: waiting for a manager, or what one decided (late-entry.service.ts). */
     lateEntry: { type: recordLateSchema, default: null },
   },

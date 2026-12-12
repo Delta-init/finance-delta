@@ -297,6 +297,23 @@ export async function chargesIntoPayment(orgId: string, txId: string, extraMinor
  * Bank Charges), money in as an entry in the account — dated and worded as the statement has it. Then checked again,
  * when it matches.
  */
+/**
+ * Money in on the statement that the books lack and nobody can name yet (the user, 2026-12-12): an unidentified
+ * receipt, with its own line — held as a liability, so the line matches now and revenue waits for the payment.
+ */
+export async function statementLineAsUnidentified(orgId: string, accountId: string, sessionId: string, index: number, userId: string) {
+  const { session } = await openSession(orgId, accountId, sessionId);
+  const { line, checked } = lineAt(session, index);
+  if (checked.status !== "not_in_books") throw new AppError("CONFLICT", "That statement line is in the books already");
+  if (!(line.amountMinor > 0)) throw new AppError("VALIDATION_ERROR", "Only money in can be an unidentified receipt");
+  const { createReceipt } = await import("../unidentified-receipt/unidentified-receipt.service");
+  await createReceipt(orgId, userId, {
+    bankAccountId: accountId, receivedOn: String(line.date).slice(0, 10), amountMinor: line.amountMinor,
+    reference: line.reference ?? "", description: line.description ?? "",
+  });
+  return checkStatement(orgId, accountId, sessionId, {} as CheckStatementInput);
+}
+
 export async function addStatementLineToBooks(orgId: string, accountId: string, sessionId: string, index: number, userId: string, input: AddStatementLineInput) {
   const { session, account } = await openSession(orgId, accountId, sessionId);
   const { line, checked } = lineAt(session, index);

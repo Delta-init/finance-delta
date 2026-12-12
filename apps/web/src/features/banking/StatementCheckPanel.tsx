@@ -2,8 +2,9 @@
 
 import { useRef, useState } from "react";
 import Link from "next/link";
-import type { ReconciliationSession, StatementCheck, StatementCheckLine } from "@delta/shared";
-import { AlertTriangle, CheckCircle2, Download, FileSpreadsheet, FileText, RefreshCw, Upload } from "lucide-react";
+import type { ReconciliationSession, StatementCheck, StatementCheckBookLine, StatementCheckLine } from "@delta/shared";
+import { AlertTriangle, CheckCircle2, Download, FileSpreadsheet, FileText, Link2, RefreshCw, Unlink, Upload } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -14,7 +15,7 @@ import { ApiError } from "@/lib/api";
 import { toast } from "@/lib/toast";
 import { useExpenseCategories } from "@/features/expense-categories/api";
 import { CategoryPicker, useCategoryChoice } from "@/features/expense-categories/CategoryPicker";
-import { useCheckStatement, useStatementAdd, useStatementCharge, useUploadStatementFile } from "./api";
+import { useCheckStatement, useStatementAdd, useStatementCharge, useStatementMatch, useStatementUnmatch, useUploadStatementFile } from "./api";
 import { downloadTemplate, parseStatementRows, readStatementRows } from "./statement-file";
 
 /**
@@ -38,6 +39,8 @@ export function StatementCheckPanel({ accountId, session, onChecked, onReconcile
   const [reading, setReading] = useState(false);
   const [confirmPartial, setConfirmPartial] = useState(false);
   const [adding, setAdding] = useState<StatementCheckLine | null>(null);
+  const [matching, setMatching] = useState(false);
+  const unmatch = useStatementUnmatch(accountId, session.id);
   const inputRef = useRef<HTMLInputElement>(null);
   const upload = useUploadStatementFile(accountId, session.id);
   const run = useCheckStatement(accountId, session.id);
@@ -76,7 +79,10 @@ export function StatementCheckPanel({ accountId, session, onChecked, onReconcile
     try { took(await run.mutateAsync({})); } catch (e) { fail(e, "Could not check it again"); }
   }
   async function recordCharge(l: StatementCheckLine) {
-    try { took(await charge.mutateAsync(l.index)); toast.success("Bank charge recorded — the line matches now"); } catch (e) { fail(e, "Could not record the charge"); }
+    try { took(await charge.mutateAsync(l.index)); toast.success("Bank charges recorded on its payment — the line matches now"); } catch (e) { fail(e, "Could not record the charge"); }
+  }
+  async function takeApart(l: StatementCheckLine) {
+    try { took(await unmatch.mutateAsync(l.index)); toast.success("Taken apart — matched afresh"); } catch (e) { fail(e, "Could not take it apart"); }
   }
 
   const lines = check?.lines ?? [];
@@ -155,7 +161,10 @@ export function StatementCheckPanel({ accountId, session, onChecked, onReconcile
                 {s.unexplainedMinor !== 0 && <>What doesn&rsquo;t agree comes to <MoneyDisplay minor={s.unexplainedMinor} currency={cur} className="font-medium" />. </>}
                 Put the lines below right and check again — or reconcile what matched now.
               </p>
-              {matched.length > 0 && <Button type="button" size="sm" variant="secondary" onClick={() => setConfirmPartial(true)}>Reconcile the {matched.length} matched</Button>}
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" size="sm" variant="secondary" onClick={() => setMatching(true)}><Link2 className="h-3.5 w-3.5" /> Match by hand</Button>
+                {matched.length > 0 && <Button type="button" size="sm" variant="secondary" onClick={() => setConfirmPartial(true)}>Reconcile the {matched.length} matched</Button>}
+              </div>
             </div>
           )}
 
@@ -194,7 +203,15 @@ export function StatementCheckPanel({ accountId, session, onChecked, onReconcile
             <details className="rounded-lg border border-border">
               <summary className="cursor-pointer px-3 py-2 text-sm font-medium">Matched ({matched.length}) — ticked below</summary>
               <div className="divide-y divide-border border-t border-border">
-                {matched.map((l) => <Row key={l.index} l={l} cur={cur} accountId={accountId} extra={l.bookLines.length > 1 ? <>with its bank charge</> : l.bookLines[0] && l.bookLines[0].date !== l.date ? <>books {l.bookLines[0].date}</> : null} />)}
+                {matched.map((l) => (
+                  <Row key={l.index} l={l} cur={cur} accountId={accountId}
+                    extra={l.groupIndexes
+                      ? <>matched by hand — {l.groupIndexes.length} statement line{l.groupIndexes.length === 1 ? "" : "s"} with {l.bookLines.length} here</>
+                      : l.bookLines.length > 1 ? <>with its bank charge</> : l.bookLines[0] && l.bookLines[0].date !== l.date ? <>books {l.bookLines[0].date}</> : null}
+                    action={l.groupIndexes && l.groupIndexes[0] === l.index
+                      ? <Button type="button" size="sm" variant="ghost" loading={unmatch.isPending && unmatch.variables === l.index} onClick={() => void takeApart(l)}><Unlink className="h-3.5 w-3.5" /> Take apart</Button>
+                      : undefined} />
+                ))}
               </div>
             </details>
           )}
@@ -217,6 +234,10 @@ export function StatementCheckPanel({ accountId, session, onChecked, onReconcile
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {check && (
+        <MatchByHandDialog open={matching} accountId={accountId} sessionId={session.id} check={check} currency={cur}
+          onClose={() => setMatching(false)} onDone={(r) => { setMatching(false); took(r); }} />
+      )}
       <AddToBooksDialog accountId={accountId} sessionId={session.id} line={adding} currency={cur} onClose={() => setAdding(null)} onDone={(r) => { setAdding(null); took(r); }} />
     </Card>
   );
@@ -250,6 +271,92 @@ function Row({ l, cur, accountId, extra, action }: { l: StatementCheckLine; cur:
       </span>
       <MoneyDisplay minor={l.amountMinor} currency={cur} className={`tabular-nums ${l.amountMinor < 0 ? "text-danger" : "text-success"}`} />
       {action}
+    </div>
+  );
+}
+
+/**
+ * Lines matched by hand (the user, 2026-12-12: one bank transaction against several records, several against one, or
+ * several against several): tick the statement's lines and the books' lines they are; matched when both add up the same.
+ */
+function MatchByHandDialog({ open, accountId, sessionId, check, currency, onClose, onDone }: {
+  open: boolean; accountId: string; sessionId: string; check: StatementCheck; currency: string;
+  onClose: () => void; onDone: (r: { check: StatementCheck; session: ReconciliationSession }) => void;
+}) {
+  const match = useStatementMatch(accountId, sessionId);
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [books, setBooks] = useState<Set<string>>(new Set());
+  // The statement's lines not matched yet; the books' lines not on the statement, and those an amount-differs line holds.
+  const open1 = check.lines.filter((l) => l.status !== "matched");
+  const bookLines = new Map<string, StatementCheckBookLine>();
+  for (const b of check.notOnStatement) bookLines.set(b.id, b);
+  for (const l of open1) for (const b of l.bookLines) bookLines.set(b.id, b);
+  const bookList = [...bookLines.values()].sort((a, b) => a.date.localeCompare(b.date));
+  const stmtSum = open1.filter((l) => picked.has(l.index)).reduce((t, l) => t + l.amountMinor, 0);
+  const bookSum = bookList.filter((b) => books.has(b.id)).reduce((t, b) => t + b.amountMinor, 0);
+  const ready = picked.size > 0 && books.size > 0 && stmtSum === bookSum;
+  const toggle = <T,>(set: Set<T>, v: T) => { const n = new Set(set); if (n.has(v)) n.delete(v); else n.add(v); return n; };
+  const close = () => { setPicked(new Set()); setBooks(new Set()); onClose(); };
+  async function submit() {
+    try {
+      onDone(await match.mutateAsync({ indexes: [...picked], bookLineIds: [...books] }));
+      toast.success("Matched — the lines are ticked");
+      setPicked(new Set()); setBooks(new Set());
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : "Could not match them");
+    }
+  }
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!o) close(); }}>
+      <DialogContent className="max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>Match by hand</DialogTitle>
+          <DialogDescription>
+            Tick one or more statement lines and the lines here they are — a payroll and its bank charges against one transfer, one payment the bank
+            split in two, or several against several. They match when both sides add up to the same.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-4 md:grid-cols-2">
+          <PickList title="On the statement" empty="Every statement line is matched." total={stmtSum} currency={currency}
+            items={open1.map((l) => ({ key: String(l.index), date: l.date, text: l.description || "—", ref: l.reference, amountMinor: l.amountMinor, on: picked.has(l.index), flip: () => setPicked((p) => toggle(p, l.index)) }))} />
+          <PickList title="In the books" empty="No line here is left over." total={bookSum} currency={currency}
+            items={bookList.map((b) => ({ key: b.id, date: b.date, text: b.description || "—", ref: b.reference, amountMinor: b.amountMinor, on: books.has(b.id), flip: () => setBooks((p) => toggle(p, b.id)) }))} />
+        </div>
+        <p className={`text-sm ${ready ? "text-success" : "text-foreground-muted"}`}>
+          {picked.size && books.size
+            ? stmtSum === bookSum ? "Both sides agree." : <>Off by <MoneyDisplay minor={Math.abs(stmtSum - bookSum)} currency={currency} className="font-medium text-danger" /></>
+            : "Tick at least one line on each side."}
+        </p>
+        <DialogFooter>
+          <Button variant="secondary" onClick={close}>Cancel</Button>
+          <Button loading={match.isPending} disabled={!ready} onClick={() => void submit()}>Match</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PickList({ title, empty, items, total, currency }: {
+  title: string; empty: string; total: number; currency: string;
+  items: { key: string; date: string; text: string; ref: string; amountMinor: number; on: boolean; flip: () => void }[];
+}) {
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between text-sm">
+        <h3 className="font-semibold">{title}</h3>
+        <span className="text-xs text-foreground-muted">Ticked: <MoneyDisplay minor={total} currency={currency} className="font-medium" /></span>
+      </div>
+      <div className="max-h-80 divide-y divide-border overflow-y-auto rounded-lg border border-border">
+        {items.length === 0 && <p className="px-3 py-4 text-center text-xs text-foreground-muted">{empty}</p>}
+        {items.map((i) => (
+          <label key={i.key} className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm hover:bg-surface-muted">
+            <Checkbox checked={i.on} onChange={i.flip} aria-label={`Pick ${i.text}`} />
+            <span className="w-20 shrink-0 tabular-nums text-xs text-foreground-muted">{i.date}</span>
+            <span className="min-w-0 flex-1 truncate" title={i.text}>{i.text}{i.ref ? <span className="text-foreground-muted"> · {i.ref}</span> : null}</span>
+            <MoneyDisplay minor={i.amountMinor} currency={currency} className={`tabular-nums ${i.amountMinor < 0 ? "text-danger" : "text-success"}`} />
+          </label>
+        ))}
+      </div>
     </div>
   );
 }

@@ -36,6 +36,7 @@ import { categoryNameMap, pnlExpenseFilter } from "../expense-category/expense-c
 import { payrollInPeriod } from "../payroll/payroll-month";
 import { User } from "../user/user.model";
 import { Department } from "../department/department.model";
+import { chargesSplitStages, splitAllCharges, SPLIT_FIELDS } from "../expense/charges-split";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -517,12 +518,13 @@ export async function getDailyBreakdown(
       "source.kind": { $ne: "bill" },
       ...(await pnlExpenseFilter(orgId)),
     })
-      .select("expenseNumber categoryName subcategoryName description expenseDate totalMinor currency submittedByName status departmentId")
+      .select(`expenseNumber description expenseDate currency submittedByName status departmentId ${SPLIT_FIELDS}`)
       .populate("departmentId", "name")
       .lean();
-    for (const e of expenses as any[]) {
+    // Its bank charges as bank charges (2026-12-12).
+    for (const e of splitAllCharges(expenses as any[])) {
       records.push({
-        id: String(e._id), date: dateOnly(new Date(e.expenseDate)), number: e.expenseNumber, title: categoryLabel(e.categoryName, e.subcategoryName) || "Expense",
+        id: e.chargesPart ? `${e._id}:charges` : String(e._id), date: dateOnly(new Date(e.expenseDate)), number: e.expenseNumber, title: categoryLabel(e.categoryName, e.subcategoryName) || "Expense",
         detail: e.description ?? "", amountMinor: e.totalMinor ?? 0, currency: e.currency ?? "AED", href: `/expenses/${e._id}`,
         groups: {
           category: e.categoryName || "—",
@@ -736,7 +738,7 @@ async function computePL(orgId: string, from: string, to: string, base: string):
         pnl,
       ],
     })
-      .select("category totalMinor currency")
+      .select("category totalMinor currency chargesMinor source.kind")
       .lean()),
     periodCreditNotes(orgId, from, to),
     periodVendorCredits(orgId, from, to),
@@ -796,7 +798,8 @@ async function computePL(orgId: string, from: string, to: string, base: string):
     c.vendorCredits += Number(v.subtotalMinor) || 0;
     c.count++;
   }
-  for (const exp of expenses) {
+  // Its bank charges under Bank Fees & Charges (2026-12-12).
+  for (const exp of splitAllCharges(expenses as any[])) {
     const d = exp as unknown as Record<string, unknown>;
     const c = costsIn(d.currency);
     const cat = (d.category as string) ?? "other";
@@ -870,7 +873,7 @@ async function computeCashPL(orgId: string, from: string, to: string, base: stri
         { $or: [{ paidOn: range, "source.kind": { $nin: ["bill", "payroll"] } }, { ...payroll.clause, paidOn: { $ne: null } }] },
         pnl,
       ],
-    }).select("category totalMinor currency").lean()),
+    }).select("category totalMinor currency chargesMinor source.kind").lean()),
   ]);
   const nameMap = await categoryNameMap(orgId);
 
@@ -910,7 +913,8 @@ async function computeCashPL(orgId: string, from: string, to: string, base: stri
       c.count++;
     }
   }
-  for (const exp of expenses) {
+  // Its bank charges under Bank Fees & Charges (2026-12-12).
+  for (const exp of splitAllCharges(expenses as any[])) {
     const d = exp as unknown as Record<string, unknown>;
     const c = costsIn(d.currency);
     const cat = (d.category as string) ?? "other";
@@ -1068,21 +1072,25 @@ export async function profitLossLines(orgId: string, from: string, to: string, b
       ? { $or: [{ expenseDate: range, "source.kind": { $nin: ["bill", "payroll"] } }, payroll.clause] }
       : { $or: [{ paidOn: range, "source.kind": { $nin: ["bill", "payroll"] } }, { ...payroll.clause, paidOn: { $ne: null } }] };
     const [expenses, nameMap, depts] = await Promise.all([
-      Expense.find({ organizationId: oid(orgId), status: { $in: ["approved", "submitted"] }, ...(wantCat ? { category: wantCat } : {}), $and: [when, pnl] })
-        .select("expenseNumber category subcategoryName description expenseDate paidOn totalMinor currency departmentId paymentMethod submittedByName source.kind source.key").lean<any[]>(),
+      // Bank Fees & Charges takes in the charges on any expense (2026-12-12).
+      Expense.find({
+        organizationId: oid(orgId), status: { $in: ["approved", "submitted"] },
+        ...(wantCat ? (wantCat === "bank_fees" ? { $or: [{ category: wantCat }, { chargesMinor: { $gt: 0 } }] } : { category: wantCat }) : {}), $and: [when, pnl],
+      })
+        .select(`expenseNumber description expenseDate paidOn currency departmentId paymentMethod submittedByName source.key ${SPLIT_FIELDS}`).lean<any[]>(),
       categoryNameMap(orgId),
       Department.find({ organizationId: oid(orgId) }).select("name").lean<any[]>(),
     ]);
     const deptName = new Map(depts.map((x) => [String(x._id), x.name]));
-    for (const e of expenses) {
-      if (!own(e.currency)) continue;
+    for (const e of splitAllCharges(expenses)) {
+      if (!own(e.currency) || (wantCat && e.category !== wantCat)) continue;
       // Shown on its own date (paid date when collected); payroll is in the month the pay is for, and says so.
       const isPayroll = e.source?.kind === "payroll";
       const date = day(basis === "collected" || isPayroll ? (e.paidOn ?? e.expenseDate) : e.expenseDate);
       const payMonth = isPayroll ? payroll.month(e.source?.key) : "";
       rows.push({
-        id: String(e._id), date, month: payMonth || date.slice(0, 7), number: e.expenseNumber ?? "", title: e.description || (nameMap.get(e.category) ?? e.category), kind: "expense",
-        detail: isPayroll ? `Payroll for ${payMonth || "—"}, paid ${e.paidOn ? day(e.paidOn) : "—"}` : "", amountMinor: e.totalMinor ?? 0, currency: base, href: `/expenses/${e._id}`,
+        id: e.chargesPart ? `${e._id}:charges` : String(e._id), date, month: payMonth || date.slice(0, 7), number: e.expenseNumber ?? "", title: e.description || (nameMap.get(e.category) ?? e.category), kind: "expense",
+        detail: [isPayroll ? `Payroll for ${payMonth || "—"}, paid ${e.paidOn ? day(e.paidOn) : "—"}` : "", e.chargesPart ? "the bank's charges on it" : ""].filter(Boolean).join(" · "), amountMinor: e.totalMinor ?? 0, currency: base, href: `/expenses/${e._id}`,
         category: nameMap.get(e.category) ?? e.category, subcategory: e.subcategoryName || "—", department: (e.departmentId && deptName.get(String(e.departmentId))) || "No department",
         method: e.paymentMethod ? (PAYMENT_METHOD_LABELS[e.paymentMethod as PaymentMethod] ?? String(e.paymentMethod)) : "", employee: e.submittedByName || "",
       });
@@ -1462,6 +1470,8 @@ export async function getExpenseByCategory(
         ],
       },
     },
+    // Its bank charges under Bank Fees & Charges (2026-12-12).
+    ...chargesSplitStages(),
     {
       $group: {
         _id: { c: "$category", s: "$subcategory", cur: "$currency" },

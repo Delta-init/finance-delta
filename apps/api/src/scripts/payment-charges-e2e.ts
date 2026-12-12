@@ -12,7 +12,11 @@
  *   - payroll Record payment with charges: one line for the pay and the charges, one expense with both, nobody's pay
  *     changed; reversing puts the whole back;
  *   - charges added later to a recorded payroll payment — on the run, or from its expense's Edit — merge into its one
- *     line and expense; 0 takes them off; refused once reconciled or reversed.
+ *     line and expense; 0 takes them off; refused once reconciled or reversed;
+ *   - reports read the charges as bank charges (payroll's as "Bank Charges – WPS"), totals unchanged;
+ *   - at reconciliation a difference goes into the payment's own charges, one line, no second expense;
+ *   - lines matched by hand: one statement line to several records, several to one; refused when they don't add up or
+ *     when charges would count twice; taken apart again.
  *
  * Run through scripts/payment-charges-e2e.sh (throwaway mongod, no .env anywhere).
  */
@@ -212,6 +216,110 @@ try {
   check("a second undo is refused (not reversed)", !(await undoPayrollReversal({ run: runNo, payment: u.paymentId, write: true, backupDir })).ok);
   await payments.reversePayment(org, run3.id, u.paymentId, "real bounce");
   check("it can be reversed again afterwards", (await balance()) === balBefore && !!(await PayrollRun.findById(run3.id).lean<any>())!.payments[0].reversedAt);
+
+  /* ── 8 ── A second organization, so its reports hold only what is made here. */
+  step("8. Reports: the charges counted as bank charges (A)");
+  const reports = await import("../modules/reports/reports.service");
+  const hq2 = await Organization.create({ name: "Charges Reports E2E", baseCurrency: "AED", lateEntryDays: 0, payrollMode: "manual" });
+  const org2 = String(hq2._id);
+  await User.updateOne({ _id: admin._id }, { $push: { memberships: { organizationId: hq2._id, roleId: role._id, status: "active" } } });
+  const bank2 = await BankAccount.create({
+    organizationId: hq2._id, accountName: "Reports Bank", accountType: "current", currency: "AED",
+    currentBalanceMinor: 500_000_00, openingBalanceMinor: 500_000_00, openingDate: new Date("2026-01-01"),
+  });
+  const B = String(bank2._id);
+  const make2 = (description: string, amount: number, more: Record<string, unknown> = {}) =>
+    ex.createExpense(org2, actor.userId, createExpenseSchema.parse({
+      category: "office_supplies", subcategory: "stationery", description, expenseDate: "2026-12-02", amountMinor: amount, currency: "AED", paymentMethod: "bank_transfer", ...more,
+    }));
+  const paper = await make2("Paper", 1_000_00, { bankAccountId: B, paidOn: "2026-12-02", chargesMinor: 25_00 });
+  const runR = await manual.createManualRun(org2, { period: "2026-12", lines: [{ name: "Employee R", grossMinor: 10_000_00 }] }, actor);
+  await payments.approveRun(org2, runR.id, actor);
+  const pr = await payments.payRun(org2, runR.id, { bankAccountId: B, method: "bank_transfer", paidOn: "2026-12-03", reference: "WPS-R", chargesMinor: 50_00 }, actor);
+  const pl = await reports.profitLossPeriod(org2, "2026-12-01", "2026-12-31");
+  const plLine = (key: string) => (pl as any).expenses.breakdown.find((l: any) => l.key === key)?.amountMinor ?? 0;
+  check("P&L: office supplies 1,000, not 1,025", plLine("cat:office_supplies") === 1_000_00, j((pl as any).expenses.breakdown));
+  check("P&L: Bank Fees & Charges 75 (25 + 50)", plLine("cat:bank_fees") === 75_00, j((pl as any).expenses.breakdown));
+  check("P&L: expenses in all 11,075 — what left the account", (pl as any).expenses.total === 11_075_00, j((pl as any).expenses.total));
+  const byCat = await reports.getExpenseByCategory(org2, "2026-12-01", "2026-12-31");
+  const catRow = (like: RegExp) => (byCat as any).categories.filter((c: any) => like.test(c.category)).reduce((t: number, c: any) => t + c.totalMinor, 0);
+  check("Expense by category: Bank Charges – WPS 50", catRow(/WPS/) === 50_00, j((byCat as any).categories));
+  check("…Bank Charges 25", catRow(/Bank Charges$/) === 25_00, j((byCat as any).categories));
+  check("…the grand total unchanged, 11,075", (byCat as any).grandTotalMinor === 11_075_00);
+  const drill = await reports.profitLossLines(org2, "2026-12-01", "2026-12-31", "invoiced", "cat:bank_fees");
+  check("P&L drill into Bank Fees: both charges, 75", drill.totalMinor === 75_00 && drill.rows.length === 2, j(drill.rows));
+  check("still one expense each, one bank line each", (await Expense.countDocuments({ organizationId: hq2._id })) === 2
+    && (await BankTransaction.countDocuments({ accountId: bank2._id })) === 2);
+
+  /* ── 9 ── */
+  step("9. Reconciliation: the difference into the payment (B)");
+  const banking = await import("../modules/banking/banking.service");
+  const st = await import("../modules/banking/statement-reconcile.service");
+  const books = async () => BankTransaction.find({ accountId: bank2._id }).lean<any[]>();
+  const lineOf = async (amount: number) => (await books()).find((l) => l.amountMinor === amount);
+  const ink = await make2("Ink", 500_00, { bankAccountId: B, paidOn: "2026-12-04" });
+  const runS = await manual.createManualRun(org2, { period: "2026-11", lines: [{ name: "Employee S", grossMinor: 3_000_00 }] }, actor);
+  await payments.approveRun(org2, runS.id, actor);
+  const ps = await payments.payRun(org2, runS.id, { bankAccountId: B, method: "bank_transfer", paidOn: "2026-12-05", reference: "WPS-S" }, actor);
+  // C and D's lines.
+  const chair = await make2("Chair", 700_00, { bankAccountId: B, paidOn: "2026-12-06" });
+  const sepCharge = await ex.createExpense(org2, actor.userId, createExpenseSchema.parse({
+    category: "bank_fees", subcategory: "bank_charges", description: "Transfer fee", expenseDate: "2026-12-06", amountMinor: 30_00, currency: "AED", paymentMethod: "bank_transfer", bankAccountId: B, paidOn: "2026-12-06",
+  }));
+  const desk = await make2("Desk", 1_000_00, { bankAccountId: B, paidOn: "2026-12-08" });
+  const lamp = await make2("Lamp", 200_00, { bankAccountId: B, paidOn: "2026-12-09", chargesMinor: 5_00 });
+  const lampFee = await ex.createExpense(org2, actor.userId, createExpenseSchema.parse({
+    category: "bank_fees", subcategory: "bank_charges", description: "Lamp fee", expenseDate: "2026-12-09", amountMinor: 5_00, currency: "AED", paymentMethod: "bank_transfer", bankAccountId: B, paidOn: "2026-12-09",
+  }));
+  const bookTotal = (await books()).reduce((t, l) => t + l.amountMinor, 0);
+  const sess = await banking.startReconciliation(org2, B, { statementDate: "2026-12-10", statementBalanceMinor: 500_000_00 + bookTotal - 10_00 - 20_00 + 5_00, periodFrom: "2026-12-01", periodTo: "2026-12-10", openingBalanceMinor: 500_000_00, notes: "" } as never);
+  const stmt = [
+    { date: "2026-12-02", description: "ADCB OUT 1", reference: "", amountMinor: -1_025_00, balanceMinor: null },
+    { date: "2026-12-03", description: "ADCB OUT 2", reference: "WPS-R", amountMinor: -10_050_00, balanceMinor: null },
+    { date: "2026-12-04", description: "Ink", reference: "", amountMinor: -510_00, balanceMinor: null },
+    { date: "2026-12-05", description: "WPS salary", reference: "WPS-S", amountMinor: -3_020_00, balanceMinor: null },
+    { date: "2026-12-06", description: "Furniture combined debit", reference: "", amountMinor: -730_00, balanceMinor: null },
+    { date: "2026-12-08", description: "split part one", reference: "", amountMinor: -400_00, balanceMinor: null },
+    { date: "2026-12-08", description: "split part two", reference: "", amountMinor: -600_00, balanceMinor: null },
+    { date: "2026-12-09", description: "Lamp shop", reference: "", amountMinor: -205_00, balanceMinor: null },
+  ];
+  let r = await st.checkStatement(org2, B, sess.id, { lines: stmt, fileName: "statement.csv" } as never);
+  const at = (i: number) => r.check.lines.find((l) => l.index === i)!;
+  check("the payments recorded with charges match one-to-one at once", at(0).status === "matched" && at(1).status === "matched", j([at(0), at(1)]));
+  check("ink and payroll S differ by 10 and 20", at(2).status === "amount_differs" && at(2).differenceMinor === -10_00 && at(3).status === "amount_differs" && at(3).differenceMinor === -20_00, j([at(2), at(3)]));
+  const expensesBefore = await Expense.countDocuments({ organizationId: hq2._id });
+  r = await st.recordStatementDifference(org2, B, sess.id, 2, actor.userId);
+  const inkNow = await Expense.findById(ink.id).lean<any>();
+  check("ink: the 10 put on its own charges — 510, one line", inkNow?.totalMinor === 510_00 && inkNow?.chargesMinor === 10_00 && !!(await lineOf(-510_00)) && at(2).status === "matched", j(inkNow));
+  r = await st.recordStatementDifference(org2, B, sess.id, 3, actor.userId);
+  const sRun = await PayrollRun.findById(runS.id).lean<any>();
+  check("payroll S: the 20 on its payment — its line 3,020, its expense 3,020", sRun.payments[0].chargesMinor === 20_00 && !!(await lineOf(-3_020_00))
+    && (await Expense.findById(ps.expenseId).lean<any>())?.totalMinor === 3_020_00 && at(3).status === "matched", j(sRun.payments[0]));
+  check("…and no second expense made", (await Expense.countDocuments({ organizationId: hq2._id })) === expensesBefore);
+
+  step("10. Matching by hand (C, D)");
+  const chairLine = String((await Expense.findById(chair.id).lean<any>()).bankTransactionId);
+  const feeLine = String((await Expense.findById(sepCharge.id).lean<any>()).bankTransactionId);
+  const deskLine = String((await Expense.findById(desk.id).lean<any>()).bankTransactionId);
+  const lampLine = String((await Expense.findById(lamp.id).lean<any>()).bankTransactionId);
+  const lampFeeLine = String((await Expense.findById(lampFee.id).lean<any>()).bankTransactionId);
+  check("refused when they don't add up", !(await refused(st.matchStatementGroup(org2, B, sess.id, { indexes: [4], bookLineIds: [chairLine] }), /don't add up.*off by/)));
+  r = await st.matchStatementGroup(org2, B, sess.id, { indexes: [4], bookLineIds: [chairLine, feeLine] });
+  check("one statement line against two records (chair + its fee 730)", at(4).status === "matched" && at(4).bookLines.length === 2 && !!at(4).groupIndexes, j(at(4)));
+  r = await st.matchStatementGroup(org2, B, sess.id, { indexes: [5, 6], bookLineIds: [deskLine] });
+  check("two statement lines against one record (desk 1,000 split 400 + 600)", at(5).status === "matched" && at(6).status === "matched" && j(at(5).groupIndexes) === "[5,6]", j([at(5), at(6)]));
+  check("refused: a fee expense beside a payment already carrying its charges",
+    !(await refused(st.matchStatementGroup(org2, B, sess.id, { indexes: [7], bookLineIds: [lampLine, lampFeeLine] }), /already carries its bank charges/)));
+  await ex.updateExpense(org2, lamp.id, updateExpenseSchema.parse({ chargesMinor: 0 }), ALL);
+  const lampLineNow = String((await Expense.findById(lamp.id).lean<any>()).bankTransactionId);
+  r = await st.matchStatementGroup(org2, B, sess.id, { indexes: [7], bookLineIds: [lampLineNow, lampFeeLine] });
+  check("…once the lamp's own charges are cleared it matches (200 + 5 fee)", at(7).status === "matched", j(at(7)));
+  check("every line matched, nothing left over", r.check.summary.matched === stmt.length && r.check.notOnStatement.length === 0, j(r.check.summary));
+  check("the reconciliation's difference is nil", r.session.differenceMinor === 0, j(r.session.differenceMinor));
+  r = await st.unmatchStatementGroup(org2, B, sess.id, 6);
+  check("taken apart: the split lines are open again", at(5).status !== "matched" && at(6).status !== "matched", j([at(5).status, at(6).status]));
+  r = await st.checkStatement(org2, B, sess.id, {} as never);
+  check("checked again: the other hand matches stay", at(4).status === "matched" && at(7).status === "matched");
 } catch (err) {
   failures++;
   console.error(err);

@@ -11,6 +11,7 @@ import { CsCommissionPayout } from "../cs-commission/cs-commission-payout.model"
 import { BankTransaction } from "../banking/bank-transaction.model";
 import { categoryNameMap, pnlExpenseFilter } from "../expense-category/expense-category.service";
 import { baseCurrencyOf, crmOf, periodCreditNotes, periodVendorCredits } from "./reports.service";
+import { splitAllCharges } from "../expense/charges-split";
 
 /*
  * Management profitability (Phase 3, 2026-11-27) — three views beside finance's Profit & Loss, which is left as it is:
@@ -272,8 +273,9 @@ export async function managementRows(orgId: string, from: string, to: string, vi
   // ── Other operating expenses (and typed Sales Commission) ─────────────────
   const [pnl, nameMap] = await Promise.all([pnlExpenseFilter(orgId), categoryNameMap(orgId)]);
   const expenses = await Expense.find({ organizationId: oid(orgId), status: { $in: ["approved", "submitted"] }, expenseDate: range, "source.kind": { $nin: ["bill", "payroll"] }, ...pnl })
-    .select("expenseNumber category subcategoryName description expenseDate paidOn totalMinor currency status source.kind").lean<any[]>();
-  for (const e of expenses) {
+    .select("expenseNumber category categoryName subcategory subcategoryName description expenseDate paidOn totalMinor amountMinor taxMinor chargesMinor currency status source.kind").lean<any[]>();
+  // Its bank charges as bank charges (2026-12-12).
+  for (const e of splitAllCharges(expenses)) {
     if (commissionExpenseIds.has(String(e._id))) continue; // its payout or record is counted above
     const currency = cur(e.currency);
     const amount = Number(e.totalMinor) || 0;
@@ -284,8 +286,8 @@ export async function managementRows(orgId: string, from: string, to: string, vi
     if (isCommission) comAdd(currency, (c) => { c.count++; c.typedMinor += amount; });
     const date = day(e.expenseDate);
     rows.push({
-      id: String(e._id), date, month: date.slice(0, 7), number: e.expenseNumber ?? "", title: e.description || (nameMap.get(e.category) ?? e.category),
-      detail: [e.subcategoryName, e.status === "submitted" ? "waiting for approval" : ""].filter(Boolean).join(" · "),
+      id: e.chargesPart ? `${e._id}:charges` : String(e._id), date, month: date.slice(0, 7), number: e.expenseNumber ?? "", title: e.description || (nameMap.get(e.category) ?? e.category),
+      detail: [e.subcategoryName, e.chargesPart ? "the bank's charges on it" : "", e.status === "submitted" ? "waiting for approval" : ""].filter(Boolean).join(" · "),
       group: isCommission ? "commission" : isPayroll ? "payroll" : "other", kind: isPayroll ? "payroll expense" : "expense", category: nameMap.get(e.category) ?? e.category, status: paid ? "Paid" : "Not paid",
       amountMinor: amount, paidMinor: paid, unpaidMinor: amount - paid, currency, href: `/expenses/${e._id}`,
     });

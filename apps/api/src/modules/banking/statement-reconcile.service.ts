@@ -1,5 +1,5 @@
 import { Types } from "mongoose";
-import type { AddStatementLineInput, CheckStatementInput, ReconciliationSession as ReconciliationSessionDTO, StatementCheck, StatementCheckBookLine, StatementCheckLine } from "@delta/shared";
+import type { AddStatementLineInput, CheckStatementInput, MatchStatementGroupInput, ReconciliationSession as ReconciliationSessionDTO, StatementCheck, StatementCheckBookLine, StatementCheckLine } from "@delta/shared";
 import { createExpenseSchema } from "@delta/shared";
 import { AppError } from "../../lib/http";
 import { BankAccount } from "./bank-account.model";
@@ -50,7 +50,7 @@ export async function checkStatement(orgId: string, accountId: string, sessionId
   const { session } = await openSession(orgId, accountId, sessionId);
   const s = session as unknown as {
     statementLines?: Array<{ date: string; description: string; reference: string; amountMinor: number; balanceMinor: number | null }>;
-    statementPairs?: Array<{ index: number; bookLineIds: Types.ObjectId[] }>;
+    statementPairs?: Array<{ index: number; indexes?: number[]; bookLineIds: Types.ObjectId[] }>;
     statementFileName?: string; periodFrom?: Date; periodTo?: Date; statementBalanceMinor: number;
   };
   if (input.lines?.length) {
@@ -86,7 +86,7 @@ export async function checkStatement(orgId: string, accountId: string, sessionId
   const bookById = new Map(book.map((b) => [b.id, b]));
 
   const stmt: StatementLine[] = lines.map((l) => ({ index: l.index, date: l.date, amountMinor: l.amountMinor, reference: l.reference, description: l.description }));
-  const pairs = (stored.statementPairs ?? []).map((p) => ({ index: p.index, bookLineIds: p.bookLineIds.map(String) }));
+  const pairs = (stored.statementPairs ?? []).map((p) => ({ index: p.index, ...(p.indexes?.length ? { indexes: [...p.indexes] } : {}), bookLineIds: p.bookLineIds.map(String) }));
   const { results, unmatchedBookIds } = matchStatement(stmt, book, { windowDays: STATEMENT_WINDOW_DAYS, pairs });
 
   // What matched is ticked, each with the statement's day where it isn't the line's own; the difference follows.
@@ -96,6 +96,7 @@ export async function checkStatement(orgId: string, accountId: string, sessionId
     if (r.status !== "matched") continue;
     const day = lines[r.index]!.date;
     for (const id of r.bookLineIds) {
+      if (ticked.includes(id)) continue; // a group: its book lines once
       ticked.push(id);
       const b = bookById.get(id);
       if (b && b.date !== day && day <= dayOf(session.statementDate as unknown as Date)) statementDates[id] = day;
@@ -111,6 +112,7 @@ export async function checkStatement(orgId: string, accountId: string, sessionId
       index: r.index, date: l.date, description: l.description, reference: l.reference, amountMinor: l.amountMinor, balanceMinor: l.balanceMinor ?? null,
       status: r.status, bookLines: r.bookLineIds.map((id) => bookById.get(id)).filter((b): b is BookLine => !!b).map(view),
       ...(r.differenceMinor !== undefined ? { differenceMinor: r.differenceMinor } : {}),
+      ...(r.groupIndexes ? { groupIndexes: r.groupIndexes } : {}),
     };
   });
   const notOnStatement = unmatchedBookIds.map((id) => bookById.get(id)!).filter((b) => b.date >= from && b.date <= to).sort((a, b) => a.date.localeCompare(b.date)).map(view);
@@ -138,6 +140,77 @@ export async function checkStatement(orgId: string, accountId: string, sessionId
   };
   await ReconciliationSession.updateOne({ _id: session._id }, { $set: { statementCheck: check } });
   return { check, session: { ...updated, statementCheck: check } };
+}
+
+/**
+ * Lines matched by hand (the user, 2026-12-12: one bank transaction against several records, several against one, or
+ * several against several): statement lines with the account's lines they are, when both sides add up to the same.
+ * A line already in another match by hand leaves it. Refused when a Bank Charges expense would be matched beside a
+ * payment that already carries its charges — the charges counted twice.
+ */
+export async function matchStatementGroup(orgId: string, accountId: string, sessionId: string, input: MatchStatementGroupInput) {
+  const { session, account } = await openSession(orgId, accountId, sessionId);
+  const stored = session.toObject() as unknown as {
+    statementLines?: Array<{ amountMinor: number }>; statementPairs?: Array<{ index: number; indexes?: number[]; bookLineIds: Types.ObjectId[] }>;
+  };
+  const indexes = [...new Set(input.indexes)].sort((a, b) => a - b);
+  const ids = [...new Set(input.bookLineIds)];
+  if (indexes.some((i) => !stored.statementLines?.[i])) throw new AppError("NOT_FOUND", "That statement line isn't in the statement — check it again");
+  const lines = await BankTransaction.find({ _id: { $in: ids.map(oid) }, organizationId: oid(orgId), accountId: oid(accountId) })
+    .select("amountMinor isReconciled description").lean<any[]>();
+  if (lines.length !== ids.length) throw new AppError("NOT_FOUND", "A line picked isn't in this account");
+  const mine = new Set((session.reconciledTransactionIds ?? []).map(String));
+  const elsewhere = lines.find((l) => l.isReconciled && !mine.has(String(l._id)));
+  if (elsewhere) throw new AppError("CONFLICT", `"${elsewhere.description}" is reconciled already, in another reconciliation`);
+  // A charge counted twice first: it is why such lines don't add up.
+  await refuseDoubleCharges(orgId, ids);
+  const statementSum = indexes.reduce((t, i) => t + stored.statementLines![i]!.amountMinor, 0);
+  const bookSum = lines.reduce((t, l) => t + (l.amountMinor ?? 0), 0);
+  if (statementSum !== bookSum) {
+    const { formatMinor } = await import("../payroll/money");
+    const cur = String((account as { currency?: string }).currency || "AED");
+    throw new AppError("VALIDATION_ERROR", `They don't add up: the statement ${formatMinor(statementSum, cur)}, the books ${formatMinor(bookSum, cur)} — off by ${formatMinor(Math.abs(statementSum - bookSum), cur)}`);
+  }
+  // Out of any other match by hand that had one of these.
+  const pairs = (stored.statementPairs ?? []).filter((p) => {
+    const pi = p.indexes?.length ? p.indexes : [p.index];
+    return !pi.some((i) => indexes.includes(i)) && !p.bookLineIds.some((b) => ids.includes(String(b)));
+  });
+  pairs.push({ index: indexes[0]!, indexes, bookLineIds: ids.map(oid) });
+  session.set("statementPairs", pairs);
+  await session.save();
+  return checkStatement(orgId, accountId, sessionId, {} as CheckStatementInput);
+}
+
+/** A match by hand (or a charge pair) taken apart: its lines are matched afresh. */
+export async function unmatchStatementGroup(orgId: string, accountId: string, sessionId: string, index: number) {
+  const { session } = await openSession(orgId, accountId, sessionId);
+  const stored = session.toObject() as unknown as { statementPairs?: Array<{ index: number; indexes?: number[]; bookLineIds: Types.ObjectId[] }> };
+  const pairs = (stored.statementPairs ?? []).filter((p) => !(p.indexes?.length ? p.indexes : [p.index]).includes(index));
+  session.set("statementPairs", pairs);
+  await session.save();
+  return checkStatement(orgId, accountId, sessionId, {} as CheckStatementInput);
+}
+
+/** A Bank Charges expense matched beside a payment that carries its own charges: the charges would count twice. */
+async function refuseDoubleCharges(orgId: string, ids: string[]): Promise<void> {
+  if (ids.length < 2) return;
+  const { Expense } = await import("../expense/expense.model");
+  const { PayrollRun } = await import("../payroll/payroll-run.model");
+  const lineIds = ids.map(oid);
+  const [expenses, runs] = await Promise.all([
+    Expense.find({ organizationId: oid(orgId), bankTransactionId: { $in: lineIds }, status: { $ne: "voided" } }).select("expenseNumber category subcategory chargesMinor").lean<any[]>(),
+    PayrollRun.find({ organizationId: oid(orgId), "payments.bankTransactionId": { $in: lineIds } }).select("payments.paymentId payments.bankTransactionId payments.chargesMinor").lean<any[]>(),
+  ]);
+  const chargeExpense = expenses.find((e) => e.category === "bank_fees" && String(e.subcategory ?? "").startsWith("bank_charges") && !(Number(e.chargesMinor) > 0));
+  if (!chargeExpense) return;
+  const carrying = [
+    ...expenses.filter((e) => Number(e.chargesMinor) > 0).map((e) => e.expenseNumber as string),
+    ...runs.flatMap((r) => (r.payments ?? []).filter((p: any) => ids.includes(String(p.bankTransactionId)) && Number(p.chargesMinor) > 0).map((p: any) => p.paymentId as string)),
+  ];
+  if (carrying.length) {
+    throw new AppError("CONFLICT", `${carrying.join(", ")} already carries its bank charges — ${chargeExpense.expenseNumber} would count them twice. Clear one of them first.`);
+  }
 }
 
 function lineAt(session: { toObject(): unknown }, index: number) {
@@ -176,6 +249,12 @@ export async function recordStatementDifference(orgId: string, accountId: string
   if (checked.status !== "amount_differs" || !checked.bookLines[0]) throw new AppError("CONFLICT", "Only a line whose amount differs has a difference to record");
   const diff = checked.differenceMinor ?? 0;
   if (diff >= 0) throw new AppError("CONFLICT", "The statement shows more coming in (or less going out) than the books — that isn't a bank charge; correct the entry instead");
+  // Into the payment the line is (2026-12-12: "added during bank reconciliation" — one payment, one line): an expense
+  // paid from the account, or a payroll payment, carries them as its charges and its line becomes the statement's.
+  if (await chargesIntoPayment(orgId, checked.bookLines[0].id, -diff)) {
+    return checkStatement(orgId, accountId, sessionId, {} as CheckStatementInput);
+  }
+  // Anything else (a bill or invoice payment, a voucher, a line typed in): their own expense beside it, as before.
   const chargeLine = await paidExpense(orgId, userId, account, {
     date: line.date, amountMinor: -diff, description: `Bank charges — ${line.description || checked.bookLines[0].description}`,
     reference: line.reference, category: "bank_fees", subcategory: "bank_charges",
@@ -185,6 +264,32 @@ export async function recordStatementDifference(orgId: string, accountId: string
   session.set("statementPairs", pairs);
   await session.save();
   return checkStatement(orgId, accountId, sessionId, {} as CheckStatementInput);
+}
+
+/**
+ * A bank line's own payment takes `extraMinor` more charges (2026-12-12), when it is one that can: a payroll payment
+ * (not reversed), or an expense paid from the account on its own (not a bill's, not one of a voucher's). False when it
+ * is neither — the caller records the charges apart.
+ */
+export async function chargesIntoPayment(orgId: string, txId: string, extraMinor: number): Promise<boolean> {
+  if (!(extraMinor > 0) || !Types.ObjectId.isValid(txId)) return false;
+  const id = oid(txId), org = oid(orgId);
+  const { PayrollRun } = await import("../payroll/payroll-run.model");
+  const run = await PayrollRun.findOne({ organizationId: org, "payments.bankTransactionId": id }).select("payments").lean<any>();
+  const pay = run?.payments?.find((p: any) => String(p.bankTransactionId) === txId);
+  if (run && pay && !pay.reversedAt) {
+    const { setPaymentCharges } = await import("../payroll/payment.service");
+    await setPaymentCharges(orgId, { runId: String(run._id), paymentId: pay.paymentId }, (Number(pay.chargesMinor) || 0) + extraMinor);
+    return true;
+  }
+  const { voucherOfLine } = await import("../payment-voucher/payment-voucher.service");
+  if (await voucherOfLine(orgId, id)) return false;
+  const { Expense } = await import("../expense/expense.model");
+  const e = await Expense.findOne({ organizationId: org, bankTransactionId: id }).select("chargesMinor status source.kind").lean<any>();
+  if (!e || e.status === "voided" || e.source?.kind === "bill") return false;
+  const { updateExpense } = await import("../expense/expense.service");
+  await updateExpense(orgId, String(e._id), { chargesMinor: (Number(e.chargesMinor) || 0) + extraMinor } as never, { all: true });
+  return true;
 }
 
 /**

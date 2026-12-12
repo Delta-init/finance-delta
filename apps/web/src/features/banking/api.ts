@@ -550,6 +550,27 @@ export function useStatementCharge(accountId: string, sessionId: string) {
   });
 }
 
+/** Lines matched by hand (2026-12-12): statement lines with the account's lines, both sides adding up the same. */
+export function useStatementMatch(accountId: string, sessionId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: { skipToast: true },
+    mutationFn: (input: { indexes: number[]; bookLineIds: string[] }) =>
+      api.post<StatementResult>(`bank-accounts/${accountId}/reconciliations/${sessionId}/statement/match`, input),
+    onSuccess: () => refreshAccount(qc),
+  });
+}
+
+/** A match by hand taken apart: its lines matched afresh. */
+export function useStatementUnmatch(accountId: string, sessionId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: { skipToast: true },
+    mutationFn: (index: number) => api.post<StatementResult>(`bank-accounts/${accountId}/reconciliations/${sessionId}/statement/lines/${index}/unmatch`, {}),
+    onSuccess: () => refreshAccount(qc),
+  });
+}
+
 /** A line the books lack, put in them. */
 export function useStatementAdd(accountId: string, sessionId: string) {
   const qc = useQueryClient();

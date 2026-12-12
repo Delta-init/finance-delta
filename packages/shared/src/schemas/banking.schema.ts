@@ -600,6 +600,16 @@ export const addStatementLineSchema = z.object({
 });
 export type AddStatementLineInput = z.infer<typeof addStatementLineSchema>;
 
+/**
+ * Lines matched by hand (2026-12-12: one-to-many, many-to-one, many-to-many): statement lines with the account's lines
+ * they are, the two sides adding up to the same amount.
+ */
+export const matchStatementGroupSchema = z.object({
+  indexes: z.array(z.number().int().min(0)).min(1).max(100),
+  bookLineIds: z.array(z.string().regex(/^[a-f0-9]{24}$/i)).min(1).max(100),
+});
+export type MatchStatementGroupInput = z.infer<typeof matchStatementGroupSchema>;
+
 export interface StatementCheckBookLine { id: string; date: string; description: string; reference: string; amountMinor: number }
 
 export interface StatementCheckLine {
@@ -610,8 +620,10 @@ export interface StatementCheckLine {
   amountMinor: number;
   balanceMinor: number | null;
   status: "matched" | "amount_differs" | "not_in_books";
-  /** The book line(s) it is paired with: one, or a line and the bank charge recorded for its difference. */
+  /** The book line(s) it is paired with: one, or a line and the bank charge recorded for its difference, or a group. */
   bookLines: StatementCheckBookLine[];
+  /** Matched by hand with other lines (2026-12-12): every statement line of the group, this one included. */
+  groupIndexes?: number[];
   /** Statement minus books, where the amount differs. */
   differenceMinor?: number;
 }

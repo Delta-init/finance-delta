@@ -257,6 +257,16 @@ export const checkStatement = asyncHandler(async (req, res) => {
 });
 
 /** POST …/statement/lines/:index/charge — an amount that differs: its difference recorded as a bank charge. */
+export const matchStatementGroup = asyncHandler(async (req, res) => {
+  const { matchStatementGroup } = await import("./statement-reconcile.service");
+  ok(res, await matchStatementGroup(org(req), req.params.id!, req.params.sessionId!, req.body));
+});
+
+export const unmatchStatementGroup = asyncHandler(async (req, res) => {
+  const { unmatchStatementGroup } = await import("./statement-reconcile.service");
+  ok(res, await unmatchStatementGroup(org(req), req.params.id!, req.params.sessionId!, Number(req.params.index)));
+});
+
 export const recordStatementDifference = asyncHandler(async (req, res) => {
   const { recordStatementDifference } = await import("./statement-reconcile.service");
   ok(res, await recordStatementDifference(org(req), req.params.id!, req.params.sessionId!, Number(req.params.index), req.auth!.userId));

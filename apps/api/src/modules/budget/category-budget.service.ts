@@ -7,6 +7,7 @@ import { ensureDefaults, pnlExpenseFilter } from "../expense-category/expense-ca
 import { Organization } from "../organization/organization.model";
 import { User } from "../user/user.model";
 import { CategoryBudgetModel } from "./budget.model";
+import { chargesSplitStages } from "../expense/charges-split";
 
 /*
  * Budgets by expense category (the user, 2026-11-09: "category-wise, and no department to pick"). A month's amount
@@ -59,6 +60,8 @@ export async function getCategoryBudget(organizationId: string, query: CategoryB
     _id: { category: string; subcategory: string; currency: string }; amountMinor: number; count: number; categoryName: string; subcategoryName: string;
   }>([
     { $match: { organizationId: org, status: "approved", expenseDate: { $gte: start, $lt: end }, ...pnl } },
+    // Its bank charges spent from Bank Fees & Charges' budget, not its own category's (2026-12-12).
+    ...chargesSplitStages(),
     {
       $group: {
         _id: { category: "$category", subcategory: { $ifNull: ["$subcategory", ""] }, currency: "$currency" },

@@ -17,6 +17,7 @@ import { Expense } from "../expense/expense.model";
 import { categoryNameMap, pnlExpenseFilter } from "../expense-category/expense-category.service";
 import type { OtherCurrencyLine } from "@delta/shared";
 import { apart, baseCurrencyOf, crmOf } from "../reports/reports.service";
+import { chargesSplitStages, splitAllCharges, SPLIT_FIELDS } from "../expense/charges-split";
 
 function oid(id: string) { return new Types.ObjectId(id); }
 
@@ -239,6 +240,8 @@ export async function getDashboardStats(orgId: string, currency = "AED"): Promis
     // Expense by category (last 3 months)
     Expense.aggregate([
       { $match: { ...categoryMatch(orgId, threeMonths.from, threeMonths.to, pnl), ...own } },
+      // Its bank charges under Bank Fees & Charges (2026-12-12).
+      ...chargesSplitStages(),
       { $group: { _id: "$category", total: { $sum: "$totalMinor" } } },
       { $sort: { total: -1 } },
       { $limit: 6 },
@@ -436,7 +439,7 @@ export async function getDashboardBreakdown(orgId: string, q: BreakdownQuery): P
       const pnl = await pnlExpenseFilter(orgId);
       const [bills, expenses] = await Promise.all([
         Bill.find(billCostMatch(orgId, from, to)).select("billNumber vendorName billDate categoryName subcategoryName subtotalMinor currency").lean<any[]>(),
-        Expense.find(expenseCostMatch(orgId, from, to, pnl)).select("expenseNumber description expenseDate categoryName subcategoryName totalMinor currency departmentId status")
+        Expense.find(expenseCostMatch(orgId, from, to, pnl)).select(`expenseNumber description expenseDate currency departmentId status ${SPLIT_FIELDS}`)
           .populate("departmentId", "name").lean<any[]>(),
       ]);
       for (const b of bills) {
@@ -446,10 +449,10 @@ export async function getDashboardBreakdown(orgId: string, q: BreakdownQuery): P
           groups: { type: "Bills", category: b.categoryName || "—", who: b.vendorName || "—" },
         });
       }
-      for (const e of expenses) {
+      for (const e of splitAllCharges(expenses)) {
         records.push({
-          id: String(e._id), date: dateOnly(e.expenseDate), number: e.expenseNumber, title: categoryLabel(e.categoryName, e.subcategoryName) || "Expense",
-          detail: [e.description, e.status === "submitted" ? "waiting for approval" : ""].filter(Boolean).join(" · "),
+          id: e.chargesPart ? `${e._id}:charges` : String(e._id), date: dateOnly(e.expenseDate), number: e.expenseNumber, title: categoryLabel(e.categoryName, e.subcategoryName) || "Expense",
+          detail: [e.description, e.chargesPart ? "the bank's charges on it" : "", e.status === "submitted" ? "waiting for approval" : ""].filter(Boolean).join(" · "),
           amountMinor: e.totalMinor ?? 0, currency: e.currency ?? "AED", href: `/expenses/${e._id}`,
           groups: { type: "Expenses", category: e.categoryName || "—", who: (e.departmentId as { name?: string } | null)?.name || "No department" },
         });
@@ -472,12 +475,14 @@ export async function getDashboardBreakdown(orgId: string, q: BreakdownQuery): P
       const pnl = await pnlExpenseFilter(orgId);
       const names = await categoryNameMap(orgId);
       title = names.get(slug) || slug; scope = `Expenses, ${MONTH_LABELS[shift(cur, -2).m]} – ${monthName(cur)}`;
-      const expenses = await Expense.find({ ...categoryMatch(orgId, from, to, pnl), category: slug })
-        .select("expenseNumber description expenseDate categoryName subcategoryName totalMinor currency submittedByName departmentId status")
+      // Bank Fees & Charges takes in the charges on any expense (2026-12-12).
+      const expenses = await Expense.find({ ...categoryMatch(orgId, from, to, pnl), ...(slug === "bank_fees" ? { $or: [{ category: slug }, { chargesMinor: { $gt: 0 } }] } : { category: slug }) })
+        .select(`expenseNumber description expenseDate submittedByName currency departmentId status ${SPLIT_FIELDS}`)
         .populate("departmentId", "name").lean<any[]>();
-      for (const e of expenses) {
+      for (const e of splitAllCharges(expenses)) {
+        if (e.category !== slug) continue;
         records.push({
-          id: String(e._id), date: dateOnly(e.expenseDate), number: e.expenseNumber, title: categoryLabel(e.categoryName, e.subcategoryName) || "Expense",
+          id: e.chargesPart ? `${e._id}:charges` : String(e._id), date: dateOnly(e.expenseDate), number: e.expenseNumber, title: categoryLabel(e.categoryName, e.subcategoryName) || "Expense",
           detail: [e.description, e.status === "submitted" ? "waiting for approval" : ""].filter(Boolean).join(" · "),
           amountMinor: e.totalMinor ?? 0, currency: e.currency ?? "AED", href: `/expenses/${e._id}`,
           groups: {

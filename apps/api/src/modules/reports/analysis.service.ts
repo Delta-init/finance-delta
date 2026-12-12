@@ -27,6 +27,7 @@ import { User } from "../user/user.model";
 import { Organization } from "../organization/organization.model";
 import { categoryNameMap, pnlExpenseFilter } from "../expense-category/expense-category.service";
 import { payrollInPeriod, payrollMonthEnd } from "../payroll/payroll-month";
+import { splitAllCharges } from "../expense/charges-split";
 
 /*
  * The Expense and Revenue reports (the user, 2026-10-24: "a report on expenses and revenue — all expenses, by
@@ -201,11 +202,12 @@ export async function getExpenseAnalysis(orgId: string, q: AnalysisQuery): Promi
     $or: [{ [dateField]: range, "source.kind": { $ne: "payroll" } }, { ...payroll.clause, ...(q.basis === "paid" ? { paidOn: { $ne: null } } : {}) }],
     ...pnl,
   })
-    .select("expenseNumber category categoryName subcategory subcategoryName description expenseDate paidOn totalMinor currency submittedById submittedByName salespersonId salespersonName departmentId paymentMethod bankAccountId paymentAccount source status")
+    .select("expenseNumber category categoryName subcategory subcategoryName description expenseDate paidOn totalMinor currency submittedById submittedByName salespersonId salespersonName departmentId paymentMethod bankAccountId paymentAccount source status chargesMinor amountMinor taxMinor")
     .lean();
 
   const names = new Names();
-  const records: AnalysisRecord[] = (expenses as any[]).map((e) => {
+  // Its bank charges as bank charges (2026-12-12).
+  const records: AnalysisRecord[] = splitAllCharges(expenses as any[]).map((e) => {
     // A payroll payment counts on the last day of its payroll month.
     const payMonth = e.source?.kind === "payroll" ? payroll.month(e.source?.key) : "";
     const date = payMonth ? dayOf(payrollMonthEnd(payMonth)) : dayOf(e[dateField] ?? e.expenseDate);
@@ -220,7 +222,8 @@ export async function getExpenseAnalysis(orgId: string, q: AnalysisQuery): Promi
     const sourceKind = String(e.source?.kind ?? NONE);
     const dept = e.departmentId ? String(e.departmentId) : NONE;
     return {
-      id: String(e._id), date, number: e.expenseNumber, title: categoryLabel(catName, e.subcategoryName) || "Expense", detail: e.description ?? "",
+      id: e.chargesPart ? `${e._id}:charges` : String(e._id), date, number: e.expenseNumber, title: categoryLabel(catName, e.subcategoryName) || "Expense",
+      detail: [e.description ?? "", e.chargesPart ? "the bank's charges on it" : ""].filter(Boolean).join(" · "),
       amountMinor: e.totalMinor ?? 0, currency: String(e.currency || currency).toUpperCase(), href: `/expenses/${e._id}`,
       dims: {
         category: names.set("category", cat, catName || "Uncategorised"),

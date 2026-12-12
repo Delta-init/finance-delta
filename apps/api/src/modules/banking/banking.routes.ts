@@ -18,7 +18,7 @@ import {
   updateTransferSchema,
   createPspSettlementSchema,
   checkStatementSchema,
-  addStatementLineSchema,
+  addStatementLineSchema, matchStatementGroupSchema,
   setBalanceSchema,
 } from "@delta/shared";
 import { authenticate } from "../../middleware/auth";
@@ -108,6 +108,8 @@ router.post("/:id/reconciliations/:sessionId/complete", requirePermission("banki
 // Reconciling by uploading the statement (2026-11-07).
 router.post("/:id/reconciliations/:sessionId/statement/file", requirePermission("banking:reconcile"), parseStatementUpload, c.uploadStatementFile);
 router.post("/:id/reconciliations/:sessionId/statement/check", requirePermission("banking:reconcile"), validateBody(checkStatementSchema), c.checkStatement);
+router.post("/:id/reconciliations/:sessionId/statement/match", requirePermission("banking:reconcile"), validateBody(matchStatementGroupSchema), c.matchStatementGroup);
+router.post("/:id/reconciliations/:sessionId/statement/lines/:index/unmatch", requirePermission("banking:reconcile"), c.unmatchStatementGroup);
 router.post("/:id/reconciliations/:sessionId/statement/lines/:index/charge", requirePermission("banking:reconcile"), c.recordStatementDifference);
 router.post("/:id/reconciliations/:sessionId/statement/lines/:index/add", requirePermission("banking:reconcile"), validateBody(addStatementLineSchema), c.addStatementLine);
 router.patch("/:id/reconciliations/:sessionId/details", requirePermission("banking:reconcile"), validateBody(editReconciliationSchema), c.editReconciliation);

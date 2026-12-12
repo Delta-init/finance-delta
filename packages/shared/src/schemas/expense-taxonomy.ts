@@ -15,7 +15,7 @@ export const EXPENSE_TAXONOMY: readonly TaxonomyCategory[] = [
     sub("meta_ads", "Meta Ads"), sub("google_ads", "Google Ads"), sub("linkedin_ads", "LinkedIn Ads"), sub("agency_fees", "Agency Fees"),
     sub("influencer_marketing", "Influencer Marketing"), sub("content_production", "Content Production")] },
   { slug: "bank_fees", name: "Bank Fees & Charges", inPnl: true, subcategories: [
-    sub("bank_charges", "Bank Charges"), sub("payment_gateway_fees", "Payment Gateway Fees"), sub("card_fees", "Card Fees"),
+    sub("bank_charges", "Bank Charges"), sub("bank_charges_wps", "Bank Charges – WPS"), sub("payment_gateway_fees", "Payment Gateway Fees"), sub("card_fees", "Card Fees"),
     sub("currency_conversion_fees", "Currency Conversion Fees")] },
   { slug: "employee_advances", name: "Employee Advances Receivable", inPnl: false, subcategories: [
     sub("salary_advances", "Salary Advances"), sub("emergency_advances", "Emergency Advances"), sub("other_staff_advances", "Other Recoverable Staff Advances")] },

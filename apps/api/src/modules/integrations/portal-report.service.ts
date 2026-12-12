@@ -7,6 +7,7 @@ import { Department } from "../department/department.model";
 import { Invoice } from "../invoice/invoice.model";
 import { Expense } from "../expense/expense.model";
 import { LateEntryModel } from "../late-entry/late-entry.model";
+import { splitAllCharges } from "../expense/charges-split";
 
 /**
  * GET /api/v1/service/finance-report?org&from&to — the Root portal's Reports →
@@ -83,7 +84,7 @@ export async function financeReportForPortal(q: { org?: string; from?: string; t
   const [departments, expenses, invoices, paidInvoices] = await Promise.all([
     Department.find({ organizationId: orgId }).select("name").lean(),
     Expense.find({ organizationId: orgId, status: "approved", ...(range ? { expenseDate: range } : {}) })
-      .select("expenseNumber category categoryName subcategoryName description expenseDate totalMinor currency submittedByName departmentId paymentMethod paidOn approvedByName approvedAt source.kind").lean(),
+      .select("expenseNumber category categoryName subcategory subcategoryName description expenseDate totalMinor amountMinor taxMinor chargesMinor currency submittedByName departmentId paymentMethod paidOn approvedByName approvedAt source.kind").lean(),
     Invoice.find({ organizationId: orgId, ...(range ? { issueDate: range } : {}) })
       .select("invoiceNumber customerName salespersonName issueDate dueDate status totalMinor amountPaidMinor balanceMinor currency enrolment.crm enrolment.course external.source").lean(),
     Invoice.find({ organizationId: orgId, ...(range ? { "payments.paidOn": range } : { "payments.0": { $exists: true } }) })
@@ -96,7 +97,8 @@ export async function financeReportForPortal(q: { org?: string; from?: string; t
   const eg = grouper(() => ({ expenses: 0, amount: 0, paid: 0, paid_amount: 0, unpaid: 0, unpaid_amount: 0 }));
   const byCategory = new Map<string, Tally>(), byMethod = new Map<string, Tally>();
   const expenseRows: any[] = [];
-  for (const e of expenses as any[]) {
+  // Its bank charges as bank charges (2026-12-12).
+  for (const e of splitAllCharges(expenses as any[])) {
     const amount = major(e.totalMinor), paid = !!e.paidOn;
     const dept = deptName.get(String(e.departmentId ?? "")) || "No department";
     eg.add(String(e.submittedByName ?? ""), dept, e.expenseDate, { expenses: 1, amount, paid: paid ? 1 : 0, paid_amount: paid ? amount : 0, unpaid: paid ? 0 : 1, unpaid_amount: paid ? 0 : amount });

@@ -4,7 +4,8 @@
  *
  * Every statement line is paired with at most one line in the account, and every line with at most one statement
  * line — never two on one — in this order, each pass taking only what the ones before left:
- *   0. pairs recorded before (a statement line with its book line and the bank charge recorded for the difference);
+ *   0. pairs recorded before — a statement line with its book line and the bank charge recorded for the difference, or
+ *      lines matched by hand (2026-12-12): one or more statement lines with one or more book lines, the sums equal;
  *   1. the same amount, the references agreeing, within the window of days;
  *   2. the same amount, the nearest day within the window (the words alike first, when two are as near);
  *   3. not the same amount, but the same transaction — the references agreeing, or the same day and the words alike —
@@ -37,6 +38,8 @@ export interface StatementMatch {
   bookLineIds: string[];
   /** Statement minus books, on an amount that differs. */
   differenceMinor?: number;
+  /** Matched by hand with other statement lines: all of them, this one included. */
+  groupIndexes?: number[];
 }
 
 const DAY = 86_400_000;
@@ -66,7 +69,7 @@ export function likeness(a: string, b: string): number {
 export function matchStatement(
   statement: StatementLine[],
   book: BookLine[],
-  opts: { windowDays: number; pairs?: Array<{ index: number; bookLineIds: string[] }> },
+  opts: { windowDays: number; pairs?: Array<{ index: number; indexes?: number[]; bookLineIds: string[] }> },
 ): { results: StatementMatch[]; unmatchedBookIds: string[] } {
   const used = new Set<string>();
   const byId = new Map(book.map((b) => [b.id, b]));
@@ -76,12 +79,15 @@ export function matchStatement(
 
   // 0. Pairs recorded before, while every line in them is still there and they still add up.
   for (const p of opts.pairs ?? []) {
-    const s = statement.find((x) => x.index === p.index);
+    const indexes = p.indexes?.length ? p.indexes : [p.index];
+    const ss = indexes.map((i) => statement.find((x) => x.index === i));
     const lines = p.bookLineIds.map((id) => byId.get(id));
-    if (!s || results.has(s.index) || lines.some((l) => !l || used.has(l.id))) continue;
-    if (lines.reduce((t, l) => t + l!.amountMinor, 0) !== s.amountMinor) continue;
+    if (ss.some((s) => !s || results.has(s.index)) || lines.some((l) => !l || used.has(l.id))) continue;
+    if (lines.reduce((t, l) => t + l!.amountMinor, 0) !== ss.reduce((t, s) => t + s!.amountMinor, 0)) continue;
     for (const l of lines) used.add(l!.id);
-    results.set(s.index, { index: s.index, status: "matched", bookLineIds: p.bookLineIds });
+    for (const s of ss) {
+      results.set(s!.index, { index: s!.index, status: "matched", bookLineIds: p.bookLineIds, ...(indexes.length > 1 || p.indexes ? { groupIndexes: indexes } : {}) });
+    }
   }
 
   const pass = (pick: (s: StatementLine, candidates: BookLine[]) => BookLine | undefined, status: StatementMatchStatus) => {

@@ -47,7 +47,8 @@ const reconciliationSessionSchema = new Schema(
       default: undefined,
     },
     statementPairs: {
-      type: [new Schema({ index: Number, bookLineIds: [Types.ObjectId] }, { _id: false })],
+      // indexes: statement lines matched by hand together (2026-12-12); a pair from before has only index.
+      type: [new Schema({ index: Number, indexes: { type: [Number], default: undefined }, bookLineIds: [Types.ObjectId] }, { _id: false })],
       default: undefined,
     },
     statementCheck: { type: Schema.Types.Mixed, default: undefined },

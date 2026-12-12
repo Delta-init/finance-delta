@@ -58,13 +58,27 @@ function taxonomyRow(orgId: string, slug: string) {
 /** Seed the taxonomy (2026-10-21) for an org the first time categories are needed. Idempotent. */
 export async function ensureDefaults(orgId: string): Promise<void> {
   const count = await ExpenseCategory.countDocuments({ organizationId: orgId });
-  if (count > 0) return;
+  if (count > 0) return addWpsCharges(orgId);
   await ExpenseCategory.insertMany(
     EXPENSE_TAXONOMY.map((c) => taxonomyRow(orgId, c.slug)!),
     { ordered: false },
   ).catch(() => {
     // Ignore duplicate-key races from concurrent seeding.
   });
+}
+
+/**
+ * "Bank Charges – WPS" (2026-12-12), where a payroll payment's charges are counted: added to Bank Fees & Charges of an
+ * organization set up before it, once — an organization that removed Bank Fees & Charges is left as it is.
+ */
+const wpsAdded = new Set<string>();
+async function addWpsCharges(orgId: string): Promise<void> {
+  if (wpsAdded.has(orgId)) return;
+  await ExpenseCategory.updateOne(
+    { organizationId: orgId, slug: "bank_fees", "subcategories.slug": { $ne: "bank_charges_wps" } },
+    { $push: { subcategories: { slug: "bank_charges_wps", name: "Bank Charges – WPS" } } },
+  );
+  wpsAdded.add(orgId);
 }
 
 /** Map of slug -> display name for an org (seeds defaults if missing). */

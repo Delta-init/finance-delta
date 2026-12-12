@@ -106,9 +106,11 @@ check("…kept with the reconciliation", !!(await banking.getReconciliation(org,
 
 step("3. Putting it right");
 r = await st.recordStatementDifference(org, String(bank), session.id, 2, String(me));
-const charge = await Expense.findOne({ organizationId: ORG, category: "bank_fees", totalMinor: 3_675 }).lean<any>();
-check("the difference as a Bank Charges expense: 36.75, paid from the account on the statement's day", !!charge && charge.subcategory === "bank_charges" && charge.paidOn?.toISOString().slice(0, 10) === D1, j(charge));
-check("…the vendor line and the charge together match the statement line", by(2).status === "matched" && by(2).bookLines.map((b) => b.id).sort().join() === [vendorLine, String(charge?.bankTransactionId)].sort().join(), j(by(2)));
+// Since 2026-12-12 the difference goes into the vendor payment's own charges: one expense, one line.
+const vendorNow = await Expense.findById(vendor.id).lean<any>();
+check("the difference on the vendor payment's own charges: 3,536.75 with 36.75 of charges, no second expense", vendorNow?.totalMinor === 353_675 && vendorNow?.chargesMinor === 3_675
+  && !(await Expense.exists({ organizationId: ORG, category: "bank_fees", totalMinor: 3_675 })), j(vendorNow));
+check("…its one line now matches the statement line", by(2).status === "matched" && by(2).bookLines.length === 1 && by(2).bookLines[0]!.amountMinor === -353_675, j(by(2)));
 check("a statement showing more coming in isn't a charge: refused", !(await refused(st.recordStatementDifference(org, String(bank), session.id, 3, String(me)), /Only a line whose amount differs/)));
 r = await st.addStatementLineToBooks(org, String(bank), session.id, 4, String(me), {});
 const fee = await Expense.findOne({ organizationId: ORG, category: "bank_fees", totalMinor: 1_575 }).lean<any>();

@@ -123,6 +123,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   "payment-vouchers": "Payment vouchers",
   "unidentified-receipts": "Unidentified receipts",
   "refund-vouchers": "Refund vouchers",
+  "customer-refunds": "Customer refunds",
   banking: "Banking",
   import: "Import",
   reconcile: "Reconcile",

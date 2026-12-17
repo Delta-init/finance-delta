@@ -46,6 +46,8 @@ export const SYSTEM_ROLES: SystemRoleDef[] = [
       "tag:delete",
       "invoice:read",
       "invoice:write",
+      // Customer refunds (2026-12-17): cancel a paid invoice, approve and void refund vouchers.
+      "invoice:approve",
       "vendor:read",
       "vendor:create",
       "vendor:update",
@@ -100,6 +102,8 @@ export const SYSTEM_ROLES: SystemRoleDef[] = [
       "tag:delete",
       "invoice:read",
       "invoice:write",
+      // Customer refunds (2026-12-17): cancel a paid invoice, approve and void refund vouchers.
+      "invoice:approve",
       "report:read",
       "ledger:read",
       "ledger:write",

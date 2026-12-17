@@ -637,6 +637,40 @@ export const invoiceEmailDeliverySchema = z.object({
 });
 export type InvoiceEmailDelivery = z.infer<typeof invoiceEmailDeliverySchema>;
 
+/** How far a cancelled invoice's money has gone back to the customer (customer-refund.schema.ts). */
+export const INVOICE_REFUND_STATUSES = ["refund_due", "partially_refunded", "fully_refunded", "closed_with_fee"] as const;
+export type InvoiceRefundStatus = (typeof INVOICE_REFUND_STATUSES)[number];
+
+/**
+ * An invoice cancelled after money was paid on it (the user, 2026-12-17): what the customer paid is owed back, less any
+ * fee the academy keeps. Shown on the invoice's refund card.
+ */
+export const invoiceCancellationSchema = z.object({
+  status: z.enum(INVOICE_REFUND_STATUSES),
+  cancelledOn: z.string(),
+  reason: z.string(),
+  byName: z.string(),
+  /** The credit note that took the invoice out of income, and its VAT, from the day it was cancelled. */
+  creditNote: z.object({ id: z.string(), number: z.string() }).nullable(),
+  /** What the customer had paid: what is owed back. */
+  refundableMinor: z.number(),
+  /** What was still unpaid on it — no longer owed by the customer. */
+  unpaidMinor: z.number(),
+  /** Paid back: approved refund vouchers. */
+  refundedMinor: z.number(),
+  /** Raised and waiting for approval. */
+  pendingMinor: z.number(),
+  /** Still owed back and not on any voucher: what a new one can be for. Nothing once closed. */
+  leftMinor: z.number(),
+  closed: z.object({
+    on: z.string(), reason: z.string(), byName: z.string(),
+    /** What the academy kept: income again, on the day it was closed. */
+    feeMinor: z.number(),
+    feeNote: z.object({ id: z.string(), number: z.string() }).nullable(),
+  }).nullable(),
+});
+export type InvoiceCancellation = z.infer<typeof invoiceCancellationSchema>;
+
 export const invoiceSchema = z.object({
   id: z.string(),
   invoiceNumber: z.string(),
@@ -722,6 +756,8 @@ export const invoiceSchema = z.object({
   locale: z.string().optional(),
   exchangeRate: z.number().optional(),
   taxInclusive: z.boolean().default(false),
+  /** Cancelled after money was paid on it, and what is owed back to the customer (customer-refund.schema.ts). */
+  cancellation: invoiceCancellationSchema.nullable().optional(),
   createdAt: z.string(),
 });
 export type Invoice = z.infer<typeof invoiceSchema>;

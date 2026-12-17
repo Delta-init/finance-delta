@@ -143,10 +143,19 @@ const versionOf = (doc: unknown): number | undefined => {
   return typeof v === "number" ? v : undefined;
 };
 
+/** A note made by cancelling a paid invoice (customer-refund.service.ts) is changed only from that invoice. */
+function refuseCancellationNote(note: unknown, doing: string): void {
+  const n = note as { source?: { kind?: string } | null; invoiceNumber?: string; creditNoteNumber?: string };
+  if (!n.source?.kind) return;
+  const what = n.source.kind === "cancellation_fee" ? "reopen its refund there" : "undo the cancellation there";
+  throw new AppError("CONFLICT", `${n.creditNoteNumber ?? "This credit note"} was made by cancelling ${n.invoiceNumber ?? "its invoice"} and is not ${doing} here — ${what}`);
+}
+
 export async function applyCreditNote(orgId: string, id: string, input: ApplyCreditNoteInput): Promise<DTO> {
   const cn = await CreditNote.findOne({ _id: id, organizationId: orgId });
   if (!cn) throw new AppError("NOT_FOUND", "Credit note not found");
   if (cn.status !== "issued") throw new AppError("CONFLICT", "Credit note must be issued before applying");
+  refuseCancellationNote(cn, "applied");
 
   const remaining = (cn.totalMinor ?? 0) - (cn.amountAppliedMinor ?? 0);
   if (remaining <= 0) throw new AppError("CONFLICT", "Credit note has no remaining balance");
@@ -206,6 +215,7 @@ export async function applyCreditNote(orgId: string, id: string, input: ApplyCre
 export async function voidCreditNote(orgId: string, id: string): Promise<DTO> {
   const doc = await CreditNote.findOne({ _id: id, organizationId: orgId });
   if (!doc) throw new AppError("NOT_FOUND", "Credit note not found");
+  refuseCancellationNote(doc, "voided");
   if (doc.status === "applied") throw new AppError("CONFLICT", "Applied credit notes cannot be voided");
   if (doc.status === "voided") return toDTO(doc as unknown as CreditNoteDoc);
   // Credit applied before destinations were recorded: which invoice it went to is not known, so it is not guessed —

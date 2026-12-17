@@ -62,6 +62,11 @@ export const PERMISSIONS = [
    */
   "invoice:read:own",
   "invoice:write:own",
+  /**
+   * Money going back to a customer (2026-12-17): cancelling a paid invoice, approving, rejecting and voiding a
+   * customer refund voucher, and keeping a fee. Raising a voucher is `invoice:write`; paying it out needs this.
+   */
+  "invoice:approve",
 
   // Vendors & payables
   "vendor:read",

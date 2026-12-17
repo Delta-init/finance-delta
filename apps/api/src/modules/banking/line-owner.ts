@@ -22,6 +22,10 @@ export async function lineOwner(orgId: string, txId: unknown): Promise<string | 
   const { refundVoucherOfLine } = await import("../refund-voucher/refund-voucher.service");
   const r = await refundVoucherOfLine(orgId, id);
   if (r) return `refund voucher ${r.voucherNumber} — void the voucher to take it out`;
+  // Money back to a customer (2026-12-17): matched to its invoice, but the voucher's line.
+  const { customerRefundOfLine } = await import("../customer-refund/customer-refund.service");
+  const cr = await customerRefundOfLine(orgId, id);
+  if (cr) return `customer refund voucher ${cr.voucherNumber} — void the voucher to take it out`;
   // An unidentified receipt's money in, or what it sent back (2026-12-12).
   const { receiptOfLine } = await import("../unidentified-receipt/unidentified-receipt.service");
   const u = await receiptOfLine(orgId, id);

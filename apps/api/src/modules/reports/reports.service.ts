@@ -683,7 +683,7 @@ export async function getAgedPayables(
  */
 export async function periodCreditNotes(orgId: string, from: string, to: string) {
   const notes = await CreditNote.find({ organizationId: oid(orgId), status: { $in: ["issued", "applied"] }, issuedAt: { $gte: startOf(from), $lte: endOf(to) } })
-    .select("creditNoteNumber invoiceId invoiceNumber customerName reason status currency subtotalMinor taxTotalMinor totalMinor issuedAt").lean<any[]>();
+    .select("creditNoteNumber invoiceId invoiceNumber customerName reason status currency subtotalMinor taxTotalMinor totalMinor issuedAt source").lean<any[]>();
   if (!notes.length) return [];
   const live = new Set((await Invoice.find({ _id: { $in: notes.map((n) => n.invoiceId) }, status: { $ne: "void" } }).select("_id").lean<any[]>()).map((i) => String(i._id)));
   return notes.filter((n) => live.has(String(n.invoiceId)));
@@ -770,11 +770,16 @@ async function computePL(orgId: string, from: string, to: string, base: string):
   }
   // Less the credit notes issued in the period (F03): the organization's own currency off the income; another
   // currency's apart, as a minus beside that currency's invoices.
+  // A fee kept on a cancelled invoice (customer-refund.service.ts, 2026-12-17) is a note the other way — negative —
+  // and its own line: income again, "Cancellation fees kept".
   let creditTotal = 0;
+  let feeTotal = 0;
   for (const n of creditNotes) {
     const amount = Number(n.subtotalMinor) || 0;
-    if (!otherIncome.own(n.currency, -amount, "Less credit notes")) continue;
-    creditTotal += amount;
+    const fee = n.source?.kind === "cancellation_fee";
+    if (!otherIncome.own(n.currency, -amount, fee ? "Cancellation fees kept" : "Less credit notes")) continue;
+    if (fee) feeTotal -= amount;
+    else creditTotal += amount;
   }
 
   // Each currency's supplier bills and expenses by category — the organization's own, and every other one apart.
@@ -826,10 +831,11 @@ async function computePL(orgId: string, from: string, to: string, base: string):
     // "invoices" is the invoices alone; "income" (the total) is invoices less credit notes — so each line's records,
     // and the total's, add up to what is shown.
     income: {
-      total: incomeTotal - creditTotal,
+      total: incomeTotal - creditTotal + feeTotal,
       breakdown: [
         { key: "invoices", label: "Invoice revenue", amountMinor: incomeTotal },
         ...(creditTotal ? [{ key: "credit-notes", label: "Less credit notes", amountMinor: -creditTotal }] : []),
+        ...(feeTotal ? [{ key: "cancellation-fees", label: "Cancellation fees kept", amountMinor: feeTotal }] : []),
       ],
       ...otherIncome.lines(),
     },
@@ -838,7 +844,7 @@ async function computePL(orgId: string, from: string, to: string, base: string):
       breakdown: breakdownOf(own),
       ...(otherCurrencies.length ? { otherCurrencies } : {}),
     },
-    netProfitMinor: incomeTotal - creditTotal - totalExpenses,
+    netProfitMinor: incomeTotal - creditTotal + feeTotal - totalExpenses,
   };
 }
 
@@ -971,7 +977,7 @@ export async function profitLossLines(orgId: string, from: string, to: string, b
   const rows: PLLineRow[] = [];
   // "income" is the whole income (invoices less credit notes); "invoices" and "credit-notes" its two lines (F03).
   const wantIncome = line === "income" || line === "invoices";
-  const wantCredits = basis === "invoiced" && (line === "income" || line === "credit-notes");
+  const wantCredits = basis === "invoiced" && (line === "income" || line === "credit-notes" || line === "cancellation-fees");
   const wantBills = line === "bills" || line === "expenses";
   const wantVendorCredits = basis === "invoiced" && (line === "expenses" || line === "vendor-credits");
   const wantCat = line === "expenses" ? null : line.startsWith("cat:") ? line.slice(4) : undefined;
@@ -1020,11 +1026,14 @@ export async function profitLossLines(orgId: string, from: string, to: string, b
   if (wantCredits) {
     for (const n of await periodCreditNotes(orgId, from, to)) {
       if (!own(n.currency)) continue;
+      // Each line its own notes: a fee kept on a cancelled invoice is "cancellation-fees", every other "credit-notes".
+      const fee = n.source?.kind === "cancellation_fee";
+      if ((line === "credit-notes" && fee) || (line === "cancellation-fees" && !fee)) continue;
       const date = day(n.issuedAt);
       const net = Number(n.subtotalMinor) || 0;
       rows.push({
         id: `cn:${n._id}`, date, month: date.slice(0, 7), number: n.creditNoteNumber, title: n.customerName ?? "", kind: "credit note",
-        detail: [`Credit note on ${n.invoiceNumber}`, n.reason].filter(Boolean).join(" — "),
+        detail: [fee ? `Cancellation fee kept on ${n.invoiceNumber}` : `Credit note on ${n.invoiceNumber}`, n.reason].filter(Boolean).join(" — "),
         amountMinor: -net, grossMinor: -(Number(n.totalMinor) || 0), vatMinor: -(Number(n.taxTotalMinor) || 0), currency: base, href: `/credit-notes/${n._id}`,
       });
     }

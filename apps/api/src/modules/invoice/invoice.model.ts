@@ -367,6 +367,34 @@ const invoiceSchema = new Schema(
       type: new Schema({ at: Date, taxMinor: Number, lineTaxes: { type: [Schema.Types.Mixed], default: undefined } }, { _id: false }),
       default: undefined,
     },
+    /**
+     * Cancelled after money was paid on it (customer-refund.service.ts, 2026-12-17). Its payments stay — the money did
+     * come in; a credit note dated `cancelledOn` takes it out of income. `refundableMinor` is what was paid (owed back),
+     * `unpaidMinor` what was still owed and no longer is (settled by the same credit note). `prev` is what the invoice
+     * read before, put back if the cancellation is undone. `closed`: the academy kept the rest as a fee.
+     */
+    cancellation: {
+      type: new Schema({
+        cancelledOn: Date, reason: String, byId: Schema.Types.ObjectId, byName: String, at: Date,
+        creditNoteId: Schema.Types.ObjectId, creditNoteNumber: String,
+        refundableMinor: Number, unpaidMinor: Number,
+        prev: { type: new Schema({ status: String, balanceMinor: Number, amountPaidMinor: Number }, { _id: false }) },
+        closed: {
+          type: new Schema({
+            on: Date, reason: String, byId: Schema.Types.ObjectId, byName: String, at: Date,
+            amountMinor: Number, feeNoteId: Schema.Types.ObjectId, feeNoteNumber: String,
+            /** What the customer was told about the fee (uploaded as an expense's files are). */
+            attachments: { type: [Schema.Types.Mixed], default: [] },
+          }, { _id: false }),
+          default: null,
+        },
+      }, { _id: false }),
+      default: null,
+    },
+    /** On customer refund vouchers not rejected or voided — what a new one is checked against. */
+    refundHeldMinor: { type: Number, default: 0 },
+    /** Of those, paid (approved): what has gone back. */
+    refundedMinor: { type: Number, default: 0 },
     /** Tax invoices of payments since deleted — cancelled, kept for the record. */
     cancelledTaxInvoices: {
       type: [new Schema({ number: String, amountMinor: Number, taxMinor: Number, paidOn: Date, cancelledAt: Date }, { _id: false })],

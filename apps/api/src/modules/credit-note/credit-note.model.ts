@@ -38,6 +38,14 @@ const creditNoteSchema = new Schema(
     },
     currency: { type: String, default: "AED" },
     issuedAt: { type: Date },
+    /**
+     * Made by cancelling a paid invoice (customer-refund.service.ts, 2026-12-17), and changed only from there:
+     * "cancellation" takes the invoice out of income; "cancellation_fee" — negative — puts back the fee kept.
+     */
+    source: {
+      type: new Schema({ kind: { type: String, enum: ["cancellation", "cancellation_fee"] }, invoiceId: Schema.Types.ObjectId }, { _id: false }),
+      default: undefined,
+    },
   },
   { timestamps: true },
 );

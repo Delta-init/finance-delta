@@ -142,6 +142,8 @@ const NAV: NavGroup[] = [
     items: [
       { href: "/invoices", label: "Invoices", icon: ReceiptText, enabled: true, permission: ["invoice:read", "invoice:read:own"] },
       { href: "/payments", label: "Payments", icon: CreditCard, enabled: true, permission: "invoice:read" },
+      // Money back to customers on enrolments cancelled after they were paid (2026-12-17).
+      { href: "/customer-refunds", label: "Customer refunds", icon: RotateCcw, enabled: true, permission: "invoice:read" },
       { href: "/tax-invoices", label: "Pro-formas & TIs", icon: FileCheck2, enabled: true, permission: "invoice:read" },
       { href: "/customers", label: "Customers", icon: Users2, enabled: true, permission: "customer:read", hideWhenOwnScopedOnly: true, unhideWith: "customer:update" },
     ],

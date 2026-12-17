@@ -38,6 +38,7 @@ import expenseRoutes from "./modules/expense/expense.routes";
 import paymentVoucherRoutes from "./modules/payment-voucher/payment-voucher.routes";
 import unidentifiedReceiptRoutes from "./modules/unidentified-receipt/unidentified-receipt.routes";
 import refundVoucherRoutes from "./modules/refund-voucher/refund-voucher.routes";
+import customerRefundRoutes from "./modules/customer-refund/customer-refund.routes";
 import expenseCategoryRoutes from "./modules/expense-category/expense-category.routes";
 import bankingRoutes from "./modules/banking/banking.routes";
 import inventoryRoutes from "./modules/inventory/inventory.routes";
@@ -145,6 +146,8 @@ async function bootstrap() {
   api.use("/unidentified-receipts", unidentifiedReceiptRoutes);
   // Money back on a purchase cancelled after it was paid (2026-12-10).
   api.use("/refund-vouchers", refundVoucherRoutes);
+  // Money back to a customer on an invoice cancelled after it was paid (2026-12-17).
+  api.use("/customer-refunds", customerRefundRoutes);
   api.use("/expense-categories", expenseCategoryRoutes);
   api.use("/bank-accounts", bankingRoutes);
   api.use("/inventory", inventoryRoutes);

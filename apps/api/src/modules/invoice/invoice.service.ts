@@ -24,6 +24,7 @@ import {
 } from "@delta/shared";
 import { AppError } from "../../lib/http";
 import { assertOwned, scopeFilter, type Scope } from "../../lib/ownership";
+import { cancellationView, refuseIfCancelled } from "../customer-refund/customer-refund.service";
 import {
   notifyApprovers,
   notifyDecided,
@@ -338,6 +339,7 @@ export function toDTO(doc: InvoiceDoc): InvoiceDTO {
     }),
     sourceQuoteId: doc.sourceQuoteId?.toString(),
     ...proformaView(doc),
+    cancellation: cancellationView(doc),
     locale: (doc as unknown as { locale?: string }).locale ?? "en",
     exchangeRate: (doc as unknown as { exchangeRate?: number }).exchangeRate ?? 1,
     baseTotalMinor: (doc as unknown as { baseTotalMinor?: number }).baseTotalMinor
@@ -874,6 +876,7 @@ export async function updateInvoice(
   scope: Scope,
 ): Promise<InvoiceDTO> {
   const doc = await findDoc(orgId, id);
+  refuseIfCancelled(doc, "editing it");
   assertOwned(scope, doc.salespersonId, "Invoice");
   assertEditable(doc, scope);
 
@@ -1154,6 +1157,8 @@ type LmsStatus = keyof typeof LMS_RANK;
  * Never fails the payment it follows.
  */
 export async function syncLmsAccess(doc: InvoiceDoc): Promise<void> {
+  // Cancelled after it was paid (2026-12-17): the credit note that settled it opens nothing more of the course.
+  if ((doc as unknown as { cancellation?: unknown }).cancellation) return;
   try {
     const { LmsProvision } = await import("../integrations/lms-provision.model");
     // No row: not an LMS enrolment, or not approved yet — approval carries it.
@@ -1439,6 +1444,7 @@ export async function removeAttachment(
  */
 export async function deleteInvoice(orgId: string, id: string): Promise<void> {
   const doc = await findDoc(orgId, id);
+  refuseIfCancelled(doc, "deleting it");
 
   const payments = (doc.payments as unknown as unknown[]) ?? [];
   if (payments.length > 0) {
@@ -2078,6 +2084,7 @@ async function _dispatchInvoiceEmail(orgId: string, doc: InvoiceDoc, message?: s
 
 export async function voidInvoice(orgId: string, id: string): Promise<InvoiceDTO> {
   const doc = await findDoc(orgId, id);
+  refuseIfCancelled(doc, "voiding it");
   if ((doc.status as string) === "paid") {
     throw new AppError("CONFLICT", "Paid invoices cannot be voided");
   }
@@ -2114,6 +2121,7 @@ export async function updatePayment(
   checks: { reference?: boolean } = {},
 ): Promise<InvoiceDTO> {
   const doc = await findDoc(orgId, id);
+  refuseIfCancelled(doc, "changing its payments");
   if (effectiveStatus(doc) === "void") throw new AppError("CONFLICT", "Cannot edit a payment on a voided invoice");
 
   const list = doc.payments as unknown as {
@@ -2255,6 +2263,7 @@ export async function deletePayment(
   paymentId: string,
 ): Promise<InvoiceDTO> {
   const doc = await findDoc(orgId, id);
+  refuseIfCancelled(doc, "deleting a payment");
   if (effectiveStatus(doc) === "void") {
     throw new AppError("CONFLICT", "Cannot delete a payment on a voided invoice");
   }
@@ -2410,6 +2419,7 @@ export async function recordPayment(
   checks: { reference?: boolean } = {},
 ): Promise<InvoiceDTO> {
   const doc = await findDoc(orgId, id);
+  refuseIfCancelled(doc, "recording a payment");
   if (from?.externalRef && ((doc.payments as unknown as { externalRef?: string }[]) ?? []).some((p) => p.externalRef === from.externalRef)) {
     // Recorded already — a retry after the first attempt got this far.
     await doc.populate("tagIds", "name color");

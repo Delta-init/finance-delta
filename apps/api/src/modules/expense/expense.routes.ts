@@ -23,7 +23,8 @@ router.post("/", requireAnyPermission("expense:create", "expense:write:own"), va
 router.post("/import/preview", requirePermission("expense:create"), validateBody(expenseImportSchema), imports.previewExpenses);
 router.post("/import", requirePermission("expense:create"), validateBody(expenseImportSchema), imports.runExpenses);
 // Supporting documents are uploaded, never pasted (2026-10-20): the form stores each file here, then saves the expense with it.
-router.post("/uploads", requireAnyPermission("expense:create", "expense:write:own"), parseUpload, c.uploadFormFile);
+// Also for a customer refund's documents (2026-12-17): whoever raises or approves one attaches its files here.
+router.post("/uploads", requireAnyPermission("expense:create", "expense:write:own", "invoice:write", "invoice:approve"), parseUpload, c.uploadFormFile);
 router.patch("/:id", requireAnyPermission("expense:update", "expense:write:own"), validateBody(updateExpenseSchema), c.update);
 router.post("/:id/submit", requireAnyPermission("expense:create", "expense:write:own"), c.submit);
 

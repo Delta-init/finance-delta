@@ -69,6 +69,7 @@ import { LateBadge, LateReasonField, useLateDate } from "@/features/late-entries
 import { InvoiceAttachments } from "@/features/invoices/InvoiceAttachments";
 import { useFileDrop } from "@/components/ui/file-drop";
 import { SalespersonLink } from "@/components/split-view/salesperson-link";
+import { CancelEnrolmentButton, InvoiceRefundCard } from "@/features/customer-refunds/InvoiceRefundCard";
 
 /**
  * `preloaded`: the invoice as somebody else read it (2026-10-31: the CRM commission page's pop-up, from any
@@ -134,13 +135,15 @@ export function InvoiceDetail({ id, preloaded }: { id: string; preloaded?: { inv
    */
   // A sent invoice can be corrected now. A voided one cannot — it is a
   // cancelled record rather than a wrong one, and has its own way back.
+  // Cancelled after it was paid (2026-12-17): changed only from its refund card until the cancellation is undone.
+  const cancelled = Boolean(invoice.cancellation);
   const canEdit =
-    !readOnly && invoice.status !== "void" && (canManage || !approvalBlocksEditing(invoice.approval?.state));
+    !readOnly && !cancelled && invoice.status !== "void" && (canManage || !approvalBlocksEditing(invoice.approval?.state));
   const canRestore = canManage && invoice.status === "void";
 
-  const canVoid = canManage && invoice.status !== "paid" && invoice.status !== "void";
+  const canVoid = canManage && !cancelled && invoice.status !== "paid" && invoice.status !== "void";
   const canPay =
-    canManage && !awaitingApproval &&
+    canManage && !awaitingApproval && !cancelled &&
     invoice.status !== "paid" && invoice.status !== "void" && invoice.balanceMinor > 0;
 
   return (
@@ -173,6 +176,7 @@ export function InvoiceDetail({ id, preloaded }: { id: string; preloaded?: { inv
               Pro-forma · VAT on payments
             </Badge>
           )}
+          {cancelled && <Badge tone="warning" title="Cancelled after it was paid — see its refund card">Cancelled</Badge>}
           {invoice.recurring && (
             <span className="inline-flex items-center gap-1 rounded-full bg-surface-muted px-2.5 py-0.5 text-xs text-foreground-muted">
               <RefreshCw className="h-3 w-3" /> {invoice.recurring.frequency}
@@ -246,6 +250,7 @@ export function InvoiceDetail({ id, preloaded }: { id: string; preloaded?: { inv
             </Button>
           )}
           {/* No "Credit Note" here since 2026-10-21 ("remove the credit note"). */}
+          {!readOnly && <CancelEnrolmentButton invoice={invoice} />}
           {canPay && (
             <Button size="sm" onClick={() => setPayOpen(true)}>
               <CreditCard className="h-3.5 w-3.5" /> Record Payment
@@ -266,7 +271,7 @@ export function InvoiceDetail({ id, preloaded }: { id: string; preloaded?: { inv
             </Button>
           )}
           {/* Any status, once nothing is paid against it (2026-10-16). */}
-          {canManage && (invoice.payments?.length ?? 0) === 0 && (
+          {canManage && !cancelled && (invoice.payments?.length ?? 0) === 0 && (
             <Button variant="outline" size="sm" onClick={() => setConfirmingDelete(true)} className="text-danger hover:border-danger/50">
               <Trash2 className="h-3.5 w-3.5" /> Delete
             </Button>
@@ -402,6 +407,9 @@ export function InvoiceDetail({ id, preloaded }: { id: string; preloaded?: { inv
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* Cancelled after it was paid: what is owed back, and the refunds on it (2026-12-17). */}
+      {!readOnly && <InvoiceRefundCard invoice={invoice} />}
 
       {/* The CS Portal request(s) behind it — what the deposits page's pop-up showed (2026-12-11). */}
       {!readOnly && <InvoiceCsPortalRequests invoiceId={id} />}

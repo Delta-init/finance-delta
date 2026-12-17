@@ -29,6 +29,7 @@ export * from "./schemas/expense.schema";
 export * from "./schemas/payment-voucher.schema";
 export * from "./schemas/unidentified-receipt.schema";
 export * from "./schemas/refund-voucher.schema";
+export * from "./schemas/customer-refund.schema";
 export * from "./schemas/expense-category.schema";
 export * from "./schemas/expense-taxonomy";
 export * from "./schemas/budget.schema";

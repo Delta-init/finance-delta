@@ -326,6 +326,7 @@ export async function drainCommissionStudents(): Promise<number> {
     };
     try {
       const language = await enrolmentLanguage(row.invoiceId);
+      const mt5Login = await enrolmentMt5(row.invoiceId);
       const { crm, academy } = await enrolmentSaleCrmAndAcademy(row.invoiceId);
       if (excludedCrm(crm)) {
         // Tagged with such a CRM on the invoice since it was queued: never sent.
@@ -345,6 +346,8 @@ export async function drainCommissionStudents(): Promise<number> {
         country: await customerCountry(row.invoiceId),
         course: row.commission?.course || row.lmsCourseTitle || row.lmsCourseSlug || payload.courseSlug,
         ...(language ? { language } : {}),
+        // The MT5 login given at the close, if any — CS Portal keeps it as one of the student's MT5 accounts.
+        ...(mt5Login ? { mt5Login } : {}),
         // Which sales CRM sold it — shown as a tag on the student there.
         ...(crm ? { crm } : {}),
         // Which academy it was sold for — only that academy's teams are given them…
@@ -427,6 +430,12 @@ function closeLanguage(raw: unknown): string {
   if (!key) return "";
   if (key === "hindi" || key === "urdu" || key === "urdu/hindi") return "Hindi/Urdu";
   return CLOSE_LANGUAGES.find((l) => l.toLowerCase().replace(/\s+/g, "") === key) ?? "";
+}
+
+/** The student's MT5 login from the close, read when sent like the language — "" for none. */
+async function enrolmentMt5(invoiceId: unknown): Promise<string> {
+  const invoice = await Invoice.findById(invoiceId).select("enrolment.mt5Login").lean<{ enrolment?: { mt5Login?: string } } | null>();
+  return String(invoice?.enrolment?.mt5Login ?? "").trim();
 }
 
 async function enrolmentLanguage(invoiceId: unknown): Promise<string> {

@@ -374,6 +374,7 @@ export async function intakeEnrolment(
          * the value, so it says plainly that nobody chose one.
          */
         language: inboundEnrolmentLanguage(input.language),
+        ...(input.mt5Login ? { mt5Login: input.mt5Login } : {}),
         meetingBy: input.salespersonName ?? "",
         // Who closed it, by their email in the CRM — kept even when nobody here has it.
         ...(input.salespersonEmail?.trim() ? { meetingByEmail: input.salespersonEmail.trim().toLowerCase() } : {}),
@@ -640,6 +641,7 @@ async function resubmitReturned(
         course: lines[0]!.name,
         modeOfStudy: input.modeOfStudy,
         language: inboundEnrolmentLanguage(input.language),
+        ...(input.mt5Login ? { mt5Login: input.mt5Login } : {}),
         meetingBy: input.salespersonName ?? "",
         // Recorded whether or not a catalogue item was resolved — the case
         // this exists for is the one where none was.
@@ -675,6 +677,7 @@ async function resubmitReturned(
       // or taught in another language, says so where the approval reads it.
       doc.set("enrolment.course", lines[0]!.name);
       doc.set("enrolment.language", inboundEnrolmentLanguage(input.language));
+      if (input.mt5Login !== undefined) doc.set("enrolment.mt5Login", input.mt5Login || undefined);
       doc.set("enrolment.lmsCourseSlug", declaredLmsCourses(lines[0]!)[0] ?? "");
       doc.set("enrolment.courses", enrolmentCourses(lines));
       // Who closed it, as resent — a correction may be to the person.

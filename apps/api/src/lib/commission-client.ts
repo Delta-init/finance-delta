@@ -60,6 +60,8 @@ export async function sendStudentToCommission(input: {
   course?: string;
   /** The language they study in, as the sales CRM asked it at the close: English, Malayalam, Hindi/Urdu or Tamil. */
   language?: string;
+  /** The student's MT5 login, if the salesperson gave it at the close (2026-12-18). */
+  mt5Login?: string;
   /** Which sales CRM sold the enrolment: "delta" (Sales CRM), "remote" (Remote CRM), "draw" or "banglore" (Banglore CRM, since 2026-10-10). */
   crm?: string;
   /**

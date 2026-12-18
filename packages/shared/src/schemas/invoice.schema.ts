@@ -987,6 +987,11 @@ export const inboundEnrolmentSchema = z.object({
   modeOfStudy: z.enum(MODES_OF_STUDY).default("online"),
   language: z.string().max(60).default(""),
   /**
+   * The student's MT5 login, if the salesperson had it at the close (2026-12-18). Optional, digits only; passed on
+   * to CS Portal with the student, where it becomes one of their MT5 accounts.
+   */
+  mt5Login: z.string().trim().regex(/^\d{4,15}$/, "MT5 login must be 4–15 digits").optional().or(z.literal("")),
+  /**
    * Proof the money was taken, as a file already in storage.
    *
    * A reference rather than the bytes. The calling system writes the receipt

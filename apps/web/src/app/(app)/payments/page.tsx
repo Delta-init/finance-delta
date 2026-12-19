@@ -19,12 +19,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { MoneyDisplay } from "@/components/ui/money";
 import { ExportButton } from "@/components/ui/export-button";
 import { useTableQuery } from "@/lib/use-table-query";
-import { countFilters, useUrlParam } from "@/lib/url-state";
+import { countFilters, useUrlListParam, useUrlParam } from "@/lib/url-state";
 import { FilterToggle } from "@/components/ui/filter-toggle";
 import { DateRangeQuick, useUrlDateRange } from "@/components/ui/date-range-quick";
 import type { ExportColumn } from "@/lib/export";
 import { CreditCard, Search, X, Printer, Trash2 } from "lucide-react";
 import { UserPicker } from "@/features/users/UserPicker";
+import { TagPicker } from "@/features/tags/TagPicker";
 import { SalespersonLink } from "@/components/split-view/salesperson-link";
 
 // The list an invoice payment can actually use, so the filter cannot offer a
@@ -59,11 +60,13 @@ export default function PaymentsPage() {
   const [method, setMethod] = useUrlParam("method", "all");
   // One salesperson's payments (2026-11-25: "add a salesperson filter in the payments area") — the invoice's.
   const [salespersonId, setSalespersonId] = useUrlParam("salesperson", "");
+  // Payments on invoices with any of these tags (2026-12-19).
+  const [tagIds, setTagIds] = useUrlListParam("tags");
   // When it was paid: Today, This week, This month, Last 30 days or Custom (2026-10-22) — beside the search.
   const paid = useUrlDateRange({ fromKey: "from", toKey: "to" });
   const dateFrom = paid.from, dateTo = paid.to;
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const filterCount = countFilters(method, salespersonId);
+  const filterCount = countFilters(method, salespersonId, tagIds);
 
 
   const queryParams = {
@@ -72,6 +75,7 @@ export default function PaymentsPage() {
     dateFrom: dateFrom || undefined,
     dateTo: dateTo || undefined,
     salespersonId: salespersonId || undefined,
+    tagIds: tagIds.length ? tagIds : undefined,
   };
   const { data, isLoading, isPlaceholderData } = usePayments(queryParams);
   // The cards above the table (2026-11-20): what these same filters match, per currency.
@@ -82,8 +86,8 @@ export default function PaymentsPage() {
   const del = useDeletePaymentFromList();
   const [deleting, setDeleting] = useState<PaymentDTO | null>(null);
 
-  const hasFilters = method !== "all" || !!salespersonId || paid.range !== "all" || !!t.q;
-  const clear = () => { setMethod("all"); setSalespersonId(""); paid.setRange("all"); t.setQ(""); };
+  const hasFilters = method !== "all" || !!salespersonId || tagIds.length > 0 || paid.range !== "all" || !!t.q;
+  const clear = () => { setMethod("all"); setSalespersonId(""); setTagIds([]); paid.setRange("all"); t.setQ(""); };
 
   const columns: Column<PaymentDTO>[] = [
     {
@@ -217,6 +221,7 @@ export default function PaymentsPage() {
             className="w-[180px]"
           />
         </Field>
+        <Field label="Tags"><div className="w-[180px]"><TagPicker value={tagIds} onChange={setTagIds} placeholder="Any tags…" /></div></Field>
         {hasFilters && (
           <Button variant="ghost" size="sm" onClick={clear} className="self-end">
             <X className="h-4 w-4" /> Clear

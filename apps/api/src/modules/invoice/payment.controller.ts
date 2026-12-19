@@ -13,6 +13,15 @@ function salespersonOf(req: Request): string | undefined {
   return v;
 }
 
+/** Tags (2026-12-19): repeated or comma-separated ids; one that is not an id is refused rather than ignored. */
+function tagsOf(req: Request): string[] | undefined {
+  const raw = req.query.tagIds;
+  const list = (Array.isArray(raw) ? raw : raw === undefined ? [] : [raw]).flatMap((v) => String(v).split(",")).map((v) => v.trim()).filter(Boolean);
+  if (!list.length) return undefined;
+  if (list.some((v) => !/^[a-f\d]{24}$/i.test(v))) throw new AppError("VALIDATION_ERROR", "Invalid tag");
+  return [...new Set(list)];
+}
+
 /** The list's filters, read the same way for the table and its cards. */
 const filtersOf = (req: Request): PaymentFilters => ({
   invoiceId: req.query.invoiceId as string | undefined,
@@ -21,6 +30,7 @@ const filtersOf = (req: Request): PaymentFilters => ({
   dateTo: req.query.dateTo as string | undefined,
   q: req.query.q as string | undefined,
   salespersonId: salespersonOf(req),
+  tagIds: tagsOf(req),
 });
 
 export const list = asyncHandler(async (req, res) => {

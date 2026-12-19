@@ -31,6 +31,8 @@ export interface PaymentFilters {
   q?: string;
   /** Only payments on one salesperson's invoices (2026-11-25: "add a salesperson filter in the payments area"). */
   salespersonId?: string;
+  /** Only payments on invoices carrying any of these tags (2026-12-19: "we need tag filter in the payment page"). */
+  tagIds?: string[];
 }
 
 /**
@@ -44,6 +46,8 @@ function matchedPayments(orgId: string, params: PaymentFilters): PipelineStage[]
   };
   if (params.invoiceId) invoiceMatch._id = new Types.ObjectId(params.invoiceId);
   if (params.salespersonId) invoiceMatch.salespersonId = new Types.ObjectId(params.salespersonId);
+  // A payment has no tags of its own: its invoice's, any of them — as the Invoices list filters.
+  if (params.tagIds?.length) invoiceMatch.tagIds = { $in: params.tagIds.map((id) => new Types.ObjectId(id)) };
 
   // Payment-level filters applied after $unwind
   const paymentMatch: Record<string, unknown> = {};

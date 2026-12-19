@@ -158,6 +158,24 @@ const allPf = await taxes.listProformasAndTaxInvoices(String(ORG), {});
 check("…no salesperson chosen: both pro-formas", allPf.proformas.length === 2 && allPf.taxInvoices.length === 2, j(allPf.proformas.map((r) => r.invoiceNumber)));
 check("a salesperson that is not an id is refused", !taxDocumentQuerySchema.safeParse({ salespersonId: "anna" }).success && taxDocumentQuerySchema.safeParse({ salespersonId: String(ben) }).success);
 
+/* ── 4 ── */
+step("4. By tag: Payments and their cards (2026-12-19)");
+const vip = new Types.ObjectId(), dubai = new Types.ObjectId(), unused = new Types.ObjectId();
+// Tags live on the invoice: IN-00008 is VIP, IN-00009 VIP and Dubai, IN-00010 Dubai.
+await Invoice.collection.updateOne({ organizationId: ORG, invoiceNumber: "IN-00008" }, { $set: { tagIds: [vip] } });
+await Invoice.collection.updateOne({ organizationId: ORG, invoiceNumber: "IN-00009" }, { $set: { tagIds: [vip, dubai] } });
+await Invoice.collection.updateOne({ organizationId: ORG, invoiceNumber: "IN-00010" }, { $set: { tagIds: [dubai] } });
+const byVip = await payments.listPayments(String(ORG), { tagIds: [String(vip)], limit: 100 });
+check("one tag: the payments on invoices carrying it — IN-00008, IN-00009", j(byVip.data.map((r) => r.invoiceNumber).sort()) === j(["IN-00008", "IN-00009"]), j(byVip.data.map((r) => r.invoiceNumber)));
+const byEither = await payments.listPayments(String(ORG), { tagIds: [String(vip), String(dubai)], limit: 100 });
+check("two tags: any of them, each payment once — IN-00008, IN-00009, IN-00010", j(byEither.data.map((r) => r.invoiceNumber).sort()) === j(["IN-00008", "IN-00009", "IN-00010"]), j(byEither.data.map((r) => r.invoiceNumber)));
+const byNone = await payments.listPayments(String(ORG), { tagIds: [String(unused)], limit: 100 });
+check("a tag no invoice carries: nothing", byNone.meta.total === 0);
+const vipCards = await payments.paymentSummary(String(ORG), { tagIds: [String(vip)] });
+check("the cards count what the table lists", vipCards.count === byVip.meta.total, j(vipCards));
+const vipBen = await payments.listPayments(String(ORG), { tagIds: [String(dubai)], salespersonId: String(ben), limit: 100 });
+check("with a salesperson too: both must hold — Ben's Dubai one, IN-00009", j(vipBen.data.map((r) => r.invoiceNumber)) === j(["IN-00009"]), j(vipBen.data.map((r) => r.invoiceNumber)));
+
 console.log(`\n${checks - failures}/${checks} passed`);
 await mongoose.disconnect();
 process.exit(failures ? 1 : 0);

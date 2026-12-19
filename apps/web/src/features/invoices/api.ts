@@ -242,3 +242,33 @@ export function useRemoveInvoiceAttachment(id: string) {
     },
   });
 }
+
+/** Where an approved enrolment's LMS hand-over stands (2026-12-19) — see LmsHandoverCard. */
+export interface LmsHandover {
+  applies: boolean;
+  state: "not_applicable" | "missing" | "unmapped" | "pending" | "failed" | "sent";
+  detail: string;
+  attempts: number;
+  sentAt: string | null;
+  action: "create" | "retry" | null;
+}
+
+export function useLmsHandover(id: string | undefined) {
+  return useQuery({
+    queryKey: ["invoice", id, "lms-handover"],
+    queryFn: () => api.get<LmsHandover>(`invoices/${id}/lms-handover`),
+    enabled: !!id,
+    retry: false,
+    // Still on its way: look again, so "Waiting" turns to "Done" without a reload.
+    refetchInterval: (q) => (q.state.data?.state === "pending" ? 5000 : false),
+  });
+}
+
+export function useSendLmsHandover(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: { skipToast: true },
+    mutationFn: () => api.post<LmsHandover>(`invoices/${id}/lms-handover`, {}),
+    onSuccess: (data) => qc.setQueryData(["invoice", id, "lms-handover"], data),
+  });
+}

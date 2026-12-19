@@ -61,6 +61,7 @@ import { INVOICE_STATUS_TONE } from "./status";
 import { useCan } from "@/lib/use-can";
 import { InvoiceCsPortalRequests } from "@/features/tetra-deposits/invoice-requests";
 import { ApprovalPanel } from "@/features/invoices/ApprovalPanel";
+import { LmsHandoverCard } from "@/features/invoices/LmsHandoverCard";
 import { downloadInvoicePdf, downloadTaxInvoicePdf } from "@/features/invoices/invoice-pdf";
 import { useOrganization } from "@/features/organization/api";
 import { useCustomer } from "@/features/customers/api";
@@ -320,6 +321,9 @@ export function InvoiceDetail({ id, preloaded }: { id: string; preloaded?: { inv
       {/* The enrolment and its decision, above the invoice itself: whether
           this has been approved governs everything below it. */}
       <ApprovalPanel invoice={invoice} readOnly={readOnly} />
+
+      {/* What the approval sets off: the student's LMS account — and a way to send it when it never went. */}
+      {!readOnly && invoice.approval?.state === "approved" && <LmsHandoverCard invoiceId={id} canManage={canManage} />}
 
       <InvoiceAttachments invoice={invoice} readOnly={readOnly} />
 

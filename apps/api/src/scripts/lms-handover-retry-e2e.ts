@@ -82,6 +82,14 @@ const notYet = await svc.getLmsHandover(String(org), c);
 check("not approved yet: nothing shown, and sending is refused", !notYet.applies && /Only an approved enrolment/.test(await refusal(() => svc.sendLmsHandover(String(org), c))), j(notYet));
 check("another organization's invoice is not found", /not found/i.test(await refusal(() => svc.getLmsHandover(String(new Types.ObjectId()), a))));
 
+console.log("\nAsked by the sales CRM");
+const d = await enrolment();
+const byCrm = await svc.sendLmsHandoverFor(String(org), "draw-crm", `close-${n}`);
+check("the CRM's own enrolment, by the id it sent: queued", byCrm.state === "pending" && (await rowOf(d))?.status === "pending", j(byCrm));
+check("another system's id, or another organization: not found", /no enrolment with that id/.test(await refusal(() => svc.sendLmsHandoverFor(String(org), "crm", `close-${n}`))) && /no enrolment with that id/.test(await refusal(() => svc.sendLmsHandoverFor(String(new Types.ObjectId()), "draw-crm", `close-${n}`))));
+await drainLmsProvisions();
+check("…sent, and asking again is refused", (await rowOf(d))?.status === "sent" && /already has its LMS account/.test(await refusal(() => svc.sendLmsHandoverFor(String(org), "draw-crm", `close-${n}`))));
+
 console.log("\nThe sweep");
 const missed = await enrolment({ approvedAgoMs: 4 * DAY });
 const fresh = await enrolment({ approvedAgoMs: 1 * MIN });

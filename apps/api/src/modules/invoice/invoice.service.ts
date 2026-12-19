@@ -1378,6 +1378,16 @@ async function lmsHandoverOf(doc: InvoiceDoc): Promise<LmsHandover> {
   return { ...base, state: "pending", detail: row.lastError ? `Not reached yet (${row.lastError}) — trying again` : "On its way to the LMS", action: "retry" };
 }
 
+/**
+ * The same, asked by the sales CRM that raised the enrolment (2026-12-19) — its own enrolment only, found by the id
+ * it sent it with. Unknown to this organization: not found.
+ */
+export async function sendLmsHandoverFor(orgId: string, source: string, externalId: string): Promise<LmsHandover> {
+  const invoice = await Invoice.findOne({ organizationId: orgId, "external.source": source, "external.externalId": externalId }).select("_id").lean<{ _id: unknown } | null>();
+  if (!invoice) throw new AppError("NOT_FOUND", "Finance has no enrolment with that id from this system");
+  return sendLmsHandover(orgId, String(invoice._id));
+}
+
 export async function getLmsHandover(orgId: string, id: string): Promise<LmsHandover> {
   return lmsHandoverOf(await findDoc(orgId, id));
 }

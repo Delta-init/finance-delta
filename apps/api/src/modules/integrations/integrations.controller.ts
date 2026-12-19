@@ -92,6 +92,20 @@ export const enrolmentStatuses = asyncHandler(async (req: Request, res: Response
   ok(res, await enrolmentStatusesFor(orgId, source, externalIds));
 });
 
+/**
+ * The LMS hand-over of one of the caller's own approved enrolments, sent now (2026-12-19): a missing one queued, a
+ * stopped one made again. 404 for an enrolment this organization does not have from that system; 409 with why when
+ * it is not approved, or already has its LMS account.
+ */
+export const sendEnrolmentLmsHandover = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = await organizationOf(req);
+  const source = String(req.body?.source ?? "").trim();
+  const externalId = String(req.body?.externalId ?? "").trim();
+  if (!source || !externalId) throw new AppError("VALIDATION_ERROR", "source and externalId are required");
+  const { sendLmsHandoverFor } = await import("../invoice/invoice.service");
+  ok(res, await sendLmsHandoverFor(String(orgId), source, externalId));
+});
+
 /** A sales CRM's balance payment (2026-10-13): waits for accounts; the enrolment's status says where it stands. */
 /**
  * The sales note of an enrolment already sent, as it is now in the CRM. Only

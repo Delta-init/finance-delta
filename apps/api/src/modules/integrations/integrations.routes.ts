@@ -21,6 +21,8 @@ router.post("/enrolments", c.takeEnrolment);
 // What became of them. POST because the caller sends a list of its own ids, and
 // a list of ids is not a thing to put in a query string.
 router.post("/enrolments/status", c.enrolmentStatuses);
+// One of the caller's approved enrolments sent to the LMS now — never queued, or stopped (2026-12-19).
+router.post("/enrolments/lms-handover", c.sendEnrolmentLmsHandover);
 
 // The sales note changed in the CRM after the close (2026-10-17) — only the
 // note, never the approval or the bill.

@@ -39,6 +39,9 @@ router.post("/:id/resend", requireAnyPermission("invoice:write", "invoice:write:
 // behind the same permission as those — which the counsellor who raised it
 // does not have.
 router.post("/:id/approval/approve", requirePermission("invoice:write"), c.approveInvoice);
+// The LMS hand-over that follows an approval: where it stands, and — for whoever may approve — sent now (2026-12-19).
+router.get("/:id/lms-handover", requirePermission("invoice:read"), c.lmsHandover);
+router.post("/:id/lms-handover", requirePermission("invoice:write"), c.sendLmsHandover);
 router.post(
   "/:id/approval/return",
   requirePermission("invoice:write"),

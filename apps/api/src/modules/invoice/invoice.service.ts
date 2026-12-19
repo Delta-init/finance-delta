@@ -1235,6 +1235,16 @@ export async function lmsCoursesForInvoice(doc: InvoiceDoc): Promise<string[]> {
 
 export async function queueLmsProvision(orgId: string, doc: InvoiceDoc): Promise<void> {
   try {
+    await queueLmsProvisionOrThrow(orgId, doc);
+  } catch (err) {
+    const { logger } = await import("../../lib/logger");
+    logger.error({ err, invoiceId: String(doc._id) }, "Could not queue the LMS provisioning");
+  }
+}
+
+/** The same, saying why when it cannot — for the hand-over button and the worker's sweep, which report it. */
+export async function queueLmsProvisionOrThrow(orgId: string, doc: InvoiceDoc): Promise<void> {
+  {
     const { lmsConfigured } = await import("../../lib/lms-client");
     if (!lmsConfigured()) return;
 
@@ -1324,10 +1334,83 @@ export async function queueLmsProvision(orgId: string, doc: InvoiceDoc): Promise
     // tick. The approval does not wait for it; the timer retries if it cannot.
     const { kickLmsProvisioning } = await import("../../jobs/lms-provision.worker");
     kickLmsProvisioning();
-  } catch (err) {
-    const { logger } = await import("../../lib/logger");
-    logger.error({ err, invoiceId: String(doc._id) }, "Could not queue the LMS provisioning");
   }
+}
+
+/* ── The LMS hand-over of one enrolment, read and re-run by hand (2026-12-19) ──
+   IN-00716 was approved on 15 Dec and never queued: nothing said so, and nothing went back for it. The invoice page
+   now shows where the hand-over stands, and whoever may approve can queue a missing one or send a stopped one again.
+   The worker's sweep (jobs/lms-provision.worker.ts) does the same for a missing one on its own. */
+
+export interface LmsHandover {
+  /** Whether this invoice is one the LMS is ever sent: an approved enrolment from a sales CRM. */
+  applies: boolean;
+  /** missing — approved, never queued; unmapped — no LMS course / no email; pending; failed; sent. */
+  state: "not_applicable" | "missing" | "unmapped" | "pending" | "failed" | "sent";
+  detail: string;
+  attempts: number;
+  sentAt: string | null;
+  /** What the button would do, or null when there is nothing to do. */
+  action: "create" | "retry" | null;
+}
+
+function lmsApplies(doc: InvoiceDoc): boolean {
+  const d = doc as unknown as { external?: { source?: string }; enrolment?: { course?: string }; approval?: { state?: string }; status?: string };
+  return !!d.external?.source && LMS_SOURCES.has(d.external.source) && !!d.enrolment?.course
+    && d.approval?.state === "approved" && d.status !== "void";
+}
+
+async function lmsHandoverOf(doc: InvoiceDoc): Promise<LmsHandover> {
+  const none: LmsHandover = { applies: false, state: "not_applicable", detail: "", attempts: 0, sentAt: null, action: null };
+  const { lmsConfigured } = await import("../../lib/lms-client");
+  if (!lmsApplies(doc) || !lmsConfigured()) return none;
+  const { LmsProvision } = await import("../integrations/lms-provision.model");
+  const row = await LmsProvision.findOne({ invoiceId: doc._id }).select("status attempts lastError sentAt studentCreated lmsCourseTitle").lean<{
+    status?: string; attempts?: number; lastError?: string; sentAt?: Date; studentCreated?: boolean; lmsCourseTitle?: string;
+  } | null>();
+  const base = { applies: true, attempts: row?.attempts ?? 0, sentAt: row?.sentAt ? new Date(row.sentAt).toISOString() : null };
+  if (!row) return { ...base, state: "missing", detail: "Approved, but never sent to the LMS", action: "create" };
+  if (row.status === "sent") {
+    return { ...base, state: "sent", action: null, detail: `${row.studentCreated === false ? "Had an LMS account — course added" : "LMS account created"}${row.lmsCourseTitle ? `: ${row.lmsCourseTitle}` : ""}` };
+  }
+  if (row.status === "unmapped") return { ...base, state: "unmapped", detail: row.lastError || "Its course is not linked to an LMS course", action: "retry" };
+  if (row.status === "failed") return { ...base, state: "failed", detail: row.lastError || "The LMS turned it down", action: "retry" };
+  return { ...base, state: "pending", detail: row.lastError ? `Not reached yet (${row.lastError}) — trying again` : "On its way to the LMS", action: "retry" };
+}
+
+export async function getLmsHandover(orgId: string, id: string): Promise<LmsHandover> {
+  return lmsHandoverOf(await findDoc(orgId, id));
+}
+
+/**
+ * Queue a hand-over that was never made, or send a stopped one again — now. A stopped or unmapped one is made anew
+ * from the invoice as it is today (a course linked since, an email put right), since nothing of it reached the LMS;
+ * one still waiting is only tried at once. One already sent is left alone: the student has their account.
+ */
+export async function sendLmsHandover(orgId: string, id: string): Promise<LmsHandover> {
+  const doc = await findDoc(orgId, id);
+  const { lmsConfigured } = await import("../../lib/lms-client");
+  if (!lmsConfigured()) throw new AppError("CONFLICT", "The LMS is not connected on this server");
+  if (!lmsApplies(doc)) throw new AppError("CONFLICT", "Only an approved enrolment from a sales CRM is sent to the LMS");
+  const { LmsProvision } = await import("../integrations/lms-provision.model");
+  const row = await LmsProvision.findOne({ invoiceId: doc._id }).select("status").lean<{ _id: unknown; status?: string } | null>();
+  if (row?.status === "sent") throw new AppError("CONFLICT", "This enrolment already has its LMS account");
+
+  if (row?.status === "pending") {
+    await LmsProvision.updateOne({ _id: row._id, status: "pending" }, { $set: { nextAttemptAt: new Date() } });
+  } else {
+    if (row) await LmsProvision.deleteOne({ _id: row._id, status: { $in: ["failed", "unmapped"] } });
+    try {
+      await queueLmsProvisionOrThrow(orgId, doc);
+    } catch (err) {
+      const { logger } = await import("../../lib/logger");
+      logger.error({ err, invoiceId: String(doc._id) }, "Could not queue the LMS provisioning (asked by hand)");
+      throw new AppError("CONFLICT", `Could not queue it for the LMS: ${(err as Error).message}`);
+    }
+  }
+  const { kickLmsProvisioning } = await import("../../jobs/lms-provision.worker");
+  kickLmsProvisioning();
+  return lmsHandoverOf(doc);
 }
 
 export async function restoreInvoice(orgId: string, id: string): Promise<InvoiceDTO> {

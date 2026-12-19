@@ -478,6 +478,57 @@ let started = false;
 let running = false;
 let again = false;
 
+/* ── The safety net: approved enrolments that were never queued (2026-12-19) ──
+   Queueing happens once, in the background, at the approval — and when that one step fails (IN-00716, 15 Dec) the
+   enrolment sits approved with no row here, so nothing above ever sees it. Every few minutes the approvals of the
+   last two weeks are checked for one with no row, and it is queued as the approval would have. Not older ones: the
+   LMS emails an invitation, and a months-old backlog is scripts/backfill-lms-provisions.ts's to do on purpose. Not
+   the last few minutes either, so an approval still queueing its own is left to. */
+const SWEEP_EVERY_MS = 5 * 60_000;
+const SWEEP_BACK_MS = 14 * 24 * 60 * 60_000;
+const SWEEP_SETTLE_MS = 3 * 60_000;
+let lastSweep = 0;
+
+export async function queueMissedProvisions(now = Date.now()): Promise<number> {
+  if (!lmsConfigured()) return 0;
+  const { LMS_SOURCES, queueLmsProvisionOrThrow } = await import("../modules/invoice/invoice.service");
+  const approved = await Invoice.find({
+    "approval.state": "approved",
+    "approval.at": { $gte: new Date(now - SWEEP_BACK_MS), $lte: new Date(now - SWEEP_SETTLE_MS) },
+    "external.source": { $in: [...LMS_SOURCES] },
+    "enrolment.course": { $exists: true, $ne: "" },
+    status: { $ne: "void" },
+  }).select("_id").lean<{ _id: unknown }[]>();
+  if (!approved.length) return 0;
+  const have = new Set(
+    (await LmsProvision.find({ invoiceId: { $in: approved.map((i) => i._id) } }).select("invoiceId").lean<{ invoiceId: unknown }[]>())
+      .map((p) => String(p.invoiceId)),
+  );
+  let queued = 0;
+  for (const { _id } of approved.filter((i) => !have.has(String(i._id))).slice(0, BATCH)) {
+    const doc = await Invoice.findById(_id);
+    if (!doc) continue;
+    try {
+      await queueLmsProvisionOrThrow(String(doc.organizationId), doc as never);
+      queued++;
+      logger.warn({ invoice: doc.invoiceNumber }, "An approved enrolment had never been queued for the LMS — queued now");
+    } catch (err) {
+      logger.error({ err, invoice: doc.invoiceNumber }, "An approved enrolment was never queued for the LMS, and still cannot be");
+    }
+  }
+  return queued;
+}
+
+async function sweepIfDue(): Promise<void> {
+  if (Date.now() - lastSweep < SWEEP_EVERY_MS) return;
+  lastSweep = Date.now();
+  try {
+    await queueMissedProvisions();
+  } catch (err) {
+    logger.error({ err }, "The sweep for enrolments never queued for the LMS failed");
+  }
+}
+
 async function runPass(): Promise<void> {
   if (running) {
     again = true;
@@ -487,6 +538,7 @@ async function runPass(): Promise<void> {
   try {
     do {
       again = false;
+      await sweepIfDue();
       await drainLmsProvisions();
       await drainLmsExtraCourses();
       await drainLmsAccessUpdates();

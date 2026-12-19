@@ -150,6 +150,14 @@ export const approveInvoice = asyncHandler(async (req: Request, res: Response) =
   ok(res, await invoiceService.approveInvoice(orgId(req), req.params.id!, await actorOf(req), { references }));
 });
 
+/** Where the LMS hand-over of an enrolment stands, and (POST) queue a missing one or send a stopped one again. */
+export const lmsHandover = asyncHandler(async (req: Request, res: Response) => {
+  ok(res, await invoiceService.getLmsHandover(orgId(req), req.params.id!));
+});
+export const sendLmsHandover = asyncHandler(async (req: Request, res: Response) => {
+  ok(res, await invoiceService.sendLmsHandover(orgId(req), req.params.id!));
+});
+
 export const returnInvoice = asyncHandler(async (req: Request, res: Response) => {
   ok(res, await invoiceService.returnInvoice(
     orgId(req), req.params.id!, req.body.reason, await actorOf(req),

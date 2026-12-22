@@ -510,3 +510,59 @@ export async function voidReceipt(orgId: string, userId: string, id: string, inp
   }
   return getReceipt(orgId, id);
 }
+
+/**
+ * For Root's Report Org (2026-12-22, "unrecognised receipts"): what is still unidentified now, per currency and by age,
+ * the oldest of it, and what came in and was cleared in the period asked. Read only. Receipts say no CRM, so this is
+ * the organization's whole.
+ */
+export async function unidentifiedOverview(orgId: string, period: { from: string; to: string }, now = Date.now()) {
+  const org = oid(orgId);
+  const [pending, inPeriod] = await Promise.all([
+    UnidentifiedReceiptModel.find({ organizationId: org, status: { $in: PENDING } })
+      .select("receiptNumber currency amountMinor allocations status receivedOn updatedAt accountName assignedToName departmentName reference")
+      .lean<any[]>(),
+    UnidentifiedReceiptModel.find({ organizationId: org, receivedOn: { $gte: new Date(period.from), ...throughDay(period.to) } })
+      .select("currency amountMinor allocations status receivedOn updatedAt")
+      .lean<any[]>(),
+  ]);
+  const by = new Map<string, UnidentifiedReceiptSummary["byCurrency"][number] & { oldestDays: number }>();
+  for (const r of pending) {
+    const left = leftOf(r);
+    if (left <= 0) continue;
+    const cur = String(r.currency || "AED");
+    const c = by.get(cur) ?? { currency: cur, count: 0, leftMinor: 0, oldestDays: 0, bands: UNIDENTIFIED_AGE_BANDS.map((b) => ({ key: b.key, label: b.label, count: 0, leftMinor: 0 })) };
+    const days = pendingDays(r, now);
+    c.count++; c.leftMinor += left; c.oldestDays = Math.max(c.oldestDays, days);
+    const band = c.bands[UNIDENTIFIED_AGE_BANDS.findIndex((b) => days >= b.min && days <= b.max)];
+    if (band) { band.count++; band.leftMinor += left; }
+    by.set(cur, c);
+  }
+  const oldest = pending
+    .filter((r) => leftOf(r) > 0)
+    .sort((a, b) => new Date(a.receivedOn).getTime() - new Date(b.receivedOn).getTime())
+    .slice(0, 5)
+    .map((r) => ({
+      receiptNumber: r.receiptNumber, receivedOn: dateOnly(r.receivedOn), days: pendingDays(r, now), status: r.status as "open" | "part_allocated",
+      currency: r.currency, amountMinor: Number(r.amountMinor) || 0, leftMinor: leftOf(r), accountName: r.accountName ?? "",
+      reference: r.reference ?? "", assignedTo: r.assignedToName ?? "", department: r.departmentName ?? "",
+    }));
+  // Came in during the period, per currency; and of that, how much is now identified (allocated to a payment).
+  const period$ = new Map<string, { currency: string; receivedCount: number; receivedMinor: number; identifiedMinor: number; returnedMinor: number }>();
+  for (const r of inPeriod) {
+    if (r.status === "voided") continue;
+    const cur = String(r.currency || "AED");
+    const p = period$.get(cur) ?? { currency: cur, receivedCount: 0, receivedMinor: 0, identifiedMinor: 0, returnedMinor: 0 };
+    p.receivedCount++;
+    p.receivedMinor += Number(r.amountMinor) || 0;
+    p.identifiedMinor += allocatedOf(r);
+    if (r.status === "returned") p.returnedMinor += Math.max(0, (Number(r.amountMinor) || 0) - allocatedOf(r));
+    period$.set(cur, p);
+  }
+  return {
+    asOf: new Date(now).toISOString().slice(0, 10),
+    byCurrency: [...by.values()].sort((a, b) => b.leftMinor - a.leftMinor),
+    oldest,
+    period: [...period$.values()].sort((a, b) => b.receivedMinor - a.receivedMinor),
+  };
+}

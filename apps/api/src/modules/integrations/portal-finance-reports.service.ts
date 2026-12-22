@@ -18,6 +18,7 @@ import { CsCommissionPayout } from "../cs-commission/cs-commission-payout.model"
 import { PayrollRun } from "../payroll/payroll-run.model";
 import { Bill } from "../bill/bill.model";
 import { VendorCredit } from "../vendor-credit/vendor-credit.model";
+import { unidentifiedOverview } from "../unidentified-receipt/unidentified-receipt.service";
 
 /*
  * The Root portal's Report Org → Finance and revenue (the user, 2026-11-26: "first I need report finance and revenue").
@@ -298,6 +299,9 @@ export async function financeOverviewForPortal(q: Record<string, unknown>) {
     },
     receivables: owed,
     payables: { asOf: payables.asOf, ...payables.totals },
+    // Unidentified receipts (2026-12-22): money in the bank nobody has claimed yet — a liability, not revenue. Receipts say
+    // no CRM, so with a CRM picked they are left out rather than shown for the whole organization.
+    unidentified: crms.length ? null : await unidentifiedOverview(org.id, period),
     vat: { outputMinor: outputVat, inputMinor: vat.inputTaxMinor, netPayableMinor: outputVat - vat.inputTaxMinor, ...(crms.length ? { outputByCrm: true } : {}) },
     // A method taken in another currency only (INR Transfer) has nothing in `amountMinor`: its money is in `foreign`.
     methods: collected.groups.map((g) => ({ key: g.key, name: g.name, amountMinor: g.amountMinor, count: g.count, ...(g.foreign?.length ? { foreign: g.foreign } : {}) })),

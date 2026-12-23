@@ -25,6 +25,7 @@
     "express": "^4.21.1",
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
+    "mongodb-memory-server-core": "10.4.3",
     "mongoose": "^8.8.1",
     "nodemailer": "^10.0.10",
     "pino": "^9.5.0",

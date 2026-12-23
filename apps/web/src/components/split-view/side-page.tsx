@@ -10,6 +10,7 @@ import { create } from "zustand";
 import { ArrowLeft, ArrowLeftRight, ChevronDown, Clock, ExternalLink, PanelRight, Search, X } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { inDemo } from "@/lib/demo";
 import { cn } from "@/lib/utils";
 
 /*
@@ -27,7 +28,8 @@ import { cn } from "@/lib/utils";
 export const PANE_NAME = "finance-pane";
 export const SIDE_KEY = "side";
 const WIDTH_KEY = "finance.side.width";
-const RECENT_KEY = "finance.side.recent";
+/** The demo keeps its own list: names of real records are not shown in it, nor made-up ones outside it. */
+const recentKey = () => (inDemo() ? "finance.demo.side.recent" : "finance.side.recent");
 const MIN = 380;
 const MSG = "finance-pane:at";
 
@@ -69,12 +71,12 @@ export function pageLabel(path: string, pages: MenuPage[]): string {
 }
 
 function readRecent(): MenuPage[] {
-  try { const v = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]"); return Array.isArray(v) ? v.slice(0, 8) : []; } catch { return []; }
+  try { const v = JSON.parse(localStorage.getItem(recentKey()) ?? "[]"); return Array.isArray(v) ? v.slice(0, 8) : []; } catch { return []; }
 }
 function remember(page: MenuPage) {
   try {
     const list = [page, ...readRecent().filter((r) => r.href !== page.href)].slice(0, 8);
-    localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+    localStorage.setItem(recentKey(), JSON.stringify(list));
   } catch { /* not remembered */ }
 }
 

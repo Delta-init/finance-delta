@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
+import { signedOutPage } from "@/lib/demo";
 import {
   LayoutDashboard,
   ReceiptText,
@@ -435,7 +436,7 @@ export function AppSidebar({
           {collapsed && (
             // Minimised, signing out was nowhere to be found (2026-10-22).
             <button
-              onClick={() => signOut({ callbackUrl: "/login" })}
+              onClick={() => signOut({ callbackUrl: signedOutPage() })}
               aria-label="Sign out"
               title="Sign out"
               className="rounded-md p-1.5 text-primary-foreground/60 transition-colors hover:bg-white/10 hover:text-primary-foreground"
@@ -452,7 +453,7 @@ export function AppSidebar({
                 </p>
               </div>
               <button
-                onClick={() => signOut({ callbackUrl: "/login" })}
+                onClick={() => signOut({ callbackUrl: signedOutPage() })}
                 aria-label="Sign out"
                 className="rounded-md p-1.5 text-primary-foreground/60 transition-colors hover:bg-white/10 hover:text-primary-foreground"
               >

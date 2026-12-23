@@ -8,6 +8,7 @@
  * (e.g. a permission check) is surfaced as a regular ApiError — no logout.
  */
 import { signOut } from "next-auth/react";
+import { apiBase, signedOutPage } from "@/lib/demo";
 
 export class ApiError extends Error {
   code: string;
@@ -22,7 +23,7 @@ export class ApiError extends Error {
 }
 
 async function handleUnauthorized() {
-  await signOut({ callbackUrl: "/login" });
+  await signOut({ callbackUrl: signedOutPage() });
   throw new ApiError(401, "UNAUTHENTICATED", "Session expired. Please log in again.");
 }
 
@@ -36,7 +37,7 @@ async function request<T>(
   path: string,
   init?: RequestInit,
 ): Promise<T> {
-  const res = await fetch(`/api/proxy/${path}`, {
+  const res = await fetch(`${apiBase()}/${path}`, {
     ...init,
     headers: { "content-type": "application/json", ...init?.headers },
   });
@@ -80,7 +81,7 @@ export function qs(params?: QueryParams): string {
 
 /** Server-side list fetch — returns the full `{ data, meta }` envelope. */
 async function requestList<T>(path: string): Promise<{ data: T[]; meta: PageMeta }> {
-  const res = await fetch(`/api/proxy/${path}`, {
+  const res = await fetch(`${apiBase()}/${path}`, {
     headers: { "content-type": "application/json" },
   });
 
@@ -103,7 +104,7 @@ async function requestList<T>(path: string): Promise<{ data: T[]; meta: PageMeta
 
 /** Sends a multipart/form-data POST or PATCH (e.g. file upload). Does NOT set content-type — the browser adds the boundary automatically. */
 async function requestMultipart<T>(path: string, body: FormData, method: "POST" | "PATCH" = "POST"): Promise<T> {
-  const res = await fetch(`/api/proxy/${path}`, { method, body });
+  const res = await fetch(`${apiBase()}/${path}`, { method, body });
 
   if (res.status === 204) return undefined as T;
   if (res.status === 401) {

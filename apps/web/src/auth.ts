@@ -4,7 +4,7 @@ import Credentials from "next-auth/providers/credentials";
 import { loginSchema, type AuthSuccess, type OrgChoiceResult } from "@delta/shared";
 import { authConfig } from "@/auth.config";
 
-const API_URL =
+export const API_URL =
   process.env.API_INTERNAL_URL ??
   process.env.NEXT_PUBLIC_API_URL ??
   "http://localhost:4000/api/v1";
@@ -33,8 +33,10 @@ function permissionsIn(accessToken: string | undefined): string[] {
   return Array.isArray(perms) ? perms.filter((p): p is string => typeof p === "string") : [];
 }
 
-async function refreshTokens(refreshToken: string): Promise<AuthSuccess | null> {
-  const res = await fetch(`${API_URL}/auth/refresh`, {
+async function refreshTokens({ accessToken, refreshToken }: JWT): Promise<AuthSuccess | null> {
+  // A demo's sign-in says so, and is renewed by the demo (demo-auth.ts).
+  const demo = jwtPayload((accessToken as string) ?? "").demo === true ? "/in-demo" : "";
+  const res = await fetch(`${API_URL}${demo}/auth/refresh`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ refreshToken }),
@@ -42,6 +44,25 @@ async function refreshTokens(refreshToken: string): Promise<AuthSuccess | null> 
   if (!res.ok) return null;
   const json = (await res.json()) as { data: AuthSuccess };
   return json.data;
+}
+
+/** Somebody signed in, as the session keeps them. */
+export function userFrom(success: AuthSuccess) {
+  return {
+    id: success.user.id,
+    name: success.user.name,
+    email: success.user.email,
+    organizationId: success.user.organizationId,
+    orgName: success.user.orgName ?? "",
+    roleKey: success.user.roleKey,
+    roleName: success.user.roleName,
+    permissions: success.user.permissions,
+    isSuperAdmin: success.user.isSuperAdmin ?? false,
+    accessToken: success.accessToken,
+    refreshToken: success.refreshToken,
+    needsOrgChoice: false,
+    baseCurrency: success.user.baseCurrency ?? "AED",
+  };
 }
 
 /**
@@ -108,6 +129,33 @@ const frameFriendlyCookies = crossSite
     }
   : undefined;
 
+/** What the session holds, for the live sign-in and the demo's (demo-auth.ts). */
+export const sessionCallbacks: NonNullable<NextAuthConfig["callbacks"]> = {
+  async jwt(params) {
+    // The permissions travel inside accessToken (see permissionsIn); dropped here on every pass, so a cookie from
+    // before this change shrinks the next time it is read.
+    const { permissions: _inAccessToken, ...rest } = await nextToken(params);
+    return rest as JWT;
+  },
+
+  async session({ session, token }) {
+    session.user.id = (token.id as string) ?? "";
+    session.user.organizationId = (token.organizationId as string) ?? "";
+    session.user.orgName = (token.orgName as string) ?? "";
+    session.user.roleKey = (token.roleKey as string) ?? "";
+    session.user.roleName = (token.roleName as string) ?? "";
+    session.user.permissions = permissionsIn(token.accessToken as string | undefined);
+    session.user.isSuperAdmin = (token.isSuperAdmin as boolean) ?? false;
+    session.user.needsOrgChoice = (token.needsOrgChoice as boolean) ?? false;
+    session.user.orgs = token.orgs as typeof session.user.orgs;
+    session.user.pendingToken = token.pendingToken as string | undefined;
+    session.user.baseCurrency = (token.baseCurrency as string) ?? "AED";
+    session.user.signedInAt = (token.signedInAt as number) ?? 0;
+    session.error = token.error as string | undefined;
+    return session;
+  },
+};
+
 export const { handlers, auth, signIn, signOut, unstable_update } = NextAuth({
   ...authConfig,
   cookies: frameFriendlyCookies,
@@ -149,22 +197,7 @@ export const { handlers, auth, signIn, signOut, unstable_update } = NextAuth({
           };
         }
 
-        const success = data as AuthSuccess;
-        return {
-          id: success.user.id,
-          name: success.user.name,
-          email: success.user.email,
-          organizationId: success.user.organizationId,
-          orgName: success.user.orgName ?? "",
-          roleKey: success.user.roleKey,
-          roleName: success.user.roleName,
-          permissions: success.user.permissions,
-          isSuperAdmin: success.user.isSuperAdmin ?? false,
-          accessToken: success.accessToken,
-          refreshToken: success.refreshToken,
-          needsOrgChoice: false,
-          baseCurrency: success.user.baseCurrency ?? "AED",
-        };
+        return userFrom(data as AuthSuccess);
       },
     }),
 
@@ -221,50 +254,11 @@ export const { handlers, auth, signIn, signOut, unstable_update } = NextAuth({
           };
         }
 
-        const success = data as AuthSuccess;
-        return {
-          id: success.user.id,
-          name: success.user.name,
-          email: success.user.email,
-          organizationId: success.user.organizationId,
-          orgName: success.user.orgName ?? "",
-          roleKey: success.user.roleKey,
-          roleName: success.user.roleName,
-          permissions: success.user.permissions,
-          isSuperAdmin: success.user.isSuperAdmin ?? false,
-          accessToken: success.accessToken,
-          refreshToken: success.refreshToken,
-          needsOrgChoice: false,
-          baseCurrency: success.user.baseCurrency ?? "AED",
-        };
+        return userFrom(data as AuthSuccess);
       },
     }),
   ],
-  callbacks: {
-    async jwt(params) {
-      // The permissions travel inside accessToken (see permissionsIn); dropped here on every pass, so a cookie from
-      // before this change shrinks the next time it is read.
-      const { permissions: _inAccessToken, ...rest } = await nextToken(params);
-      return rest as JWT;
-    },
-
-    async session({ session, token }) {
-      session.user.id = (token.id as string) ?? "";
-      session.user.organizationId = (token.organizationId as string) ?? "";
-      session.user.orgName = (token.orgName as string) ?? "";
-      session.user.roleKey = (token.roleKey as string) ?? "";
-      session.user.roleName = (token.roleName as string) ?? "";
-      session.user.permissions = permissionsIn(token.accessToken as string | undefined);
-      session.user.isSuperAdmin = (token.isSuperAdmin as boolean) ?? false;
-      session.user.needsOrgChoice = (token.needsOrgChoice as boolean) ?? false;
-      session.user.orgs = token.orgs as typeof session.user.orgs;
-      session.user.pendingToken = token.pendingToken as string | undefined;
-      session.user.baseCurrency = (token.baseCurrency as string) ?? "AED";
-      session.user.signedInAt = (token.signedInAt as number) ?? 0;
-      session.error = token.error as string | undefined;
-      return session;
-    },
-  },
+  callbacks: sessionCallbacks,
 });
 
 async function nextToken({ token, user, trigger, session: updateData }: Parameters<NonNullable<NonNullable<NextAuthConfig["callbacks"]>["jwt"]>>[0]): Promise<JWT> {
@@ -327,7 +321,7 @@ async function nextToken({ token, user, trigger, session: updateData }: Paramete
   const expires = (token.accessTokenExpires as number) ?? 0;
   if (Date.now() < expires - 60_000) return token;
 
-  const refreshed = await refreshTokens(token.refreshToken as string);
+  const refreshed = await refreshTokens(token);
   if (!refreshed) {
     return { ...token, error: "RefreshTokenError" };
   }

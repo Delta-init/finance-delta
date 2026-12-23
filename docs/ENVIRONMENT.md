@@ -38,6 +38,9 @@ ACCESS_TOKEN_TTL=15m
 REFRESH_TOKEN_TTL=30d
 COOKIE_DOMAIN=localhost
 
+# ── Demo (optional; on wherever ROOT_ERP_SECRET is set — SECURITY.md, "The demo inside the app") ──
+DEMO_INSIDE=                         # "off" switches it off
+
 # ── Cloudflare R2 (S3-compatible) ──
 R2_ACCOUNT_ID=
 R2_ACCESS_KEY_ID=

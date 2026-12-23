@@ -28,6 +28,20 @@ flow in [ARCHITECTURE.md](ARCHITECTURE.md).
 - **Portals:** client/vendor logins use the same NextAuth setup with portal-scoped roles;
   the API narrows their token to their own customer/vendor records.
 
+### The demo inside the app
+Somebody signed in to Root's demo opens Finance and gets the real app as its super admin, on made-up books only
+(`apps/api/src/demo`, checked by `apps/api/src/scripts/demo-check.sh`):
+- The API starts a second copy of itself the first time a demo pass arrives (`/api/v1/in-demo/…`) and stops it after half
+  an hour unused. It listens on the machine alone, has a throwaway MongoDB filled through the app's own services at each
+  start, is given no live setting, runs no timed job and cannot connect to anything else. It dies with the live server.
+- The way in is a pass Root signs for one opening, with a key made from `ROOT_ERP_SECRET`. The live sign-in refuses it,
+  and the demo refuses live sign-ins. The demo's own account, password and role cannot be changed, and the routes other
+  systems call (`/service`, `/integrations`, `/lms`) are not there.
+- The website keeps the demo's sign-in in cookies of its own (`apps/web/src/demo-auth.ts`), so a live session in the same
+  browser stays as it is; each tab is one or the other (`apps/web/src/lib/demo.ts`). **Every browser call to the API goes
+  through `apiBase()`, and every server page asks `currentAuth()`** — a new one written without them would leave the demo.
+- Pages fed by HRMS, the CS Portal or a sales CRM say they are not connected there. `DEMO_INSIDE=off` turns it all off.
+
 ## Authorization (RBAC — req. 19)
 
 Roles: `admin · accountant · salesperson · viewer` (+ portal roles `client`, `vendor`,

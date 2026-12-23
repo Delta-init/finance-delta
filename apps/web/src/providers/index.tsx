@@ -8,9 +8,10 @@ import {
   QueryCache,
   MutationCache,
 } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { GoeyToaster } from "@/components/ui/goey-toaster";
 import { ApiError } from "@/lib/api";
+import { DEMO_AUTH_PATH, inDemo, keepMark, signedOutPage } from "@/lib/demo";
 import { toast } from "@/lib/toast";
 import { CurrencyProvider } from "@/lib/currency-context";
 
@@ -25,13 +26,14 @@ function handleError(error: unknown) {
     // Sign out from inside the React/SessionProvider tree so next-auth/react
     // has the context it needs. Calling signOut() from inside a queryFn
     // (outside React) caused the production crash.
-    signOut({ callbackUrl: "/login" });
+    signOut({ callbackUrl: signedOutPage() });
     return;
   }
   toast.error(errorMessage(error));
 }
 
 export function Providers({ children }: { children: ReactNode }) {
+  useEffect(keepMark, []);
   const [queryClient] = useState(
     () =>
       new QueryClient({
@@ -55,7 +57,7 @@ export function Providers({ children }: { children: ReactNode }) {
   );
 
   return (
-    <SessionProvider>
+    <SessionProvider basePath={inDemo() ? DEMO_AUTH_PATH : undefined}>
       <QueryClientProvider client={queryClient}>
         <CurrencyProvider>
           {/* One provider for the whole app, so moving between neighbouring

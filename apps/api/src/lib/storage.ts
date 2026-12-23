@@ -3,6 +3,7 @@ import {
   PutObjectCommand,
 } from "@aws-sdk/client-s3";
 import { env } from "../config/env";
+import { isDemoChild } from "../demo/child";
 
 /** Returns a configured S3Client pointed at R2, or null when R2 is not configured. */
 function makeClient(): S3Client | null {
@@ -21,7 +22,7 @@ function makeClient(): S3Client | null {
 
 const client = makeClient();
 
-export const storageConfigured = (): boolean => client !== null;
+export const storageConfigured = (): boolean => client !== null || isDemoChild();
 
 export interface UploadedFile {
   key: string;
@@ -56,6 +57,8 @@ export async function uploadFile(opts: {
   mimeType: string;
   originalName: string;
 }): Promise<UploadedFile> {
+  // The demo keeps no files: what is attached there opens the sample receipt (publicUrlFor).
+  if (isDemoChild()) return { key: opts.key, url: publicUrlFor(opts.key), size: opts.buffer.byteLength, mimeType: opts.mimeType, originalName: opts.originalName };
   if (!client) throw new Error("Storage not configured — add R2 env vars");
 
   await client.send(
@@ -74,6 +77,7 @@ export async function uploadFile(opts: {
 
 /** The address a stored key is served from — built here, never taken from a client. */
 export function publicUrlFor(key: string): string {
+  if (isDemoChild()) return `${env.WEB_ORIGIN.split(",")[0]!.trim().replace(/\/$/, "")}/demo-receipt.svg?file=${key}`;
   return env.R2_PUBLIC_URL
     ? `${env.R2_PUBLIC_URL.replace(/\/$/, "")}/${key}`
     : `https://${env.R2_BUCKET_NAME}.${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${key}`;

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="560" viewBox="0 0 420 560" font-family="Arial, sans-serif">
+  <rect width="420" height="560" fill="#fff"/><rect x="20" y="20" width="380" height="520" fill="none" stroke="#c9d2dc"/>
+  <text x="210" y="80" text-anchor="middle" font-size="22" fill="#0a2c4e">Sample receipt</text>
+  <text x="210" y="108" text-anchor="middle" font-size="13" fill="#5c6b7a">Made up for the demo</text>
+  <g stroke="#dfe5eb"><path d="M50 150H370M50 200H370M50 250H370M50 300H370"/></g>
+  <g font-size="14" fill="#33414f"><text x="50" y="182">Item</text><text x="370" y="182" text-anchor="end">Amount</text><text x="50" y="232">A made-up item</text><text x="370" y="232" text-anchor="end">0.00</text><text x="50" y="282">Total</text><text x="370" y="282" text-anchor="end">0.00</text></g>
+  <text x="210" y="420" text-anchor="middle" font-size="34" fill="#e2a21a" transform="rotate(-18 210 420)">DEMO</text>
+</svg>

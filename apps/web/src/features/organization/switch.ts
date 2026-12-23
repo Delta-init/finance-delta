@@ -2,6 +2,7 @@
 
 import { useSession } from "next-auth/react";
 import type { AuthSuccess } from "@delta/shared";
+import { apiBase } from "@/lib/demo";
 
 /**
  * Moves the session to another organization the user belongs to — what the organization switcher does — and leaves
@@ -10,7 +11,7 @@ import type { AuthSuccess } from "@delta/shared";
 export function useSwitchOrganization() {
   const { update } = useSession();
   return async function switchOrganization(orgId: string): Promise<void> {
-    const res = await fetch("/api/proxy/auth/switch-org", {
+    const res = await fetch(`${apiBase()}/auth/switch-org`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ organizationId: orgId }),

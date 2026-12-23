@@ -1,4 +1,4 @@
-import { auth } from "@/auth";
+import { currentAuth } from "@/lib/current-auth";
 import { hasPermission, type Permission } from "@delta/shared";
 import { SectionCards } from "@/components/dashboard/section-cards";
 import { DashboardOtherCurrencies } from "@/components/dashboard/other-currencies";
@@ -16,7 +16,7 @@ import { DashboardBreakdownProvider } from "@/features/dashboard/DashboardBreakd
 import { WalletCard } from "@/features/wallet/wallet-card";
 
 export default async function DashboardPage() {
-  const session = await auth();
+  const session = await currentAuth();
   const name = session?.user.name ?? "there";
   const permissions = session?.user.permissions ?? [];
   const isSuperAdmin = session?.user.isSuperAdmin ?? false;

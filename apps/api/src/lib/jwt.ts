@@ -1,6 +1,10 @@
 import jwt, { type SignOptions } from "jsonwebtoken";
 import { createHash, randomBytes } from "node:crypto";
 import { env } from "../config/env";
+import { isDemoChild } from "../demo/child";
+
+/** A demo's own sign-ins say so: the website sends whoever holds one to the demo, never to the live books. */
+const mark = <T extends object>(claims: T): T => (isDemoChild() ? { ...claims, demo: true } : claims);
 
 export interface AccessTokenClaims {
   sub: string;             // userId
@@ -12,7 +16,7 @@ export interface AccessTokenClaims {
 }
 
 export function signAccessToken(claims: AccessTokenClaims): string {
-  return jwt.sign(claims, env.JWT_ACCESS_SECRET, {
+  return jwt.sign(mark(claims), env.JWT_ACCESS_SECRET, {
     expiresIn: env.ACCESS_TOKEN_TTL as SignOptions["expiresIn"],
   });
 }
@@ -20,7 +24,7 @@ export function signAccessToken(claims: AccessTokenClaims): string {
 /** Short-lived pending token for the org-picker step (5 min TTL). */
 export function signPendingOrgToken(userId: string): string {
   return jwt.sign(
-    { sub: userId, org: "", role: "", perms: [], pendingOrgSelect: true } satisfies AccessTokenClaims,
+    mark({ sub: userId, org: "", role: "", perms: [], pendingOrgSelect: true } satisfies AccessTokenClaims),
     env.JWT_ACCESS_SECRET,
     { expiresIn: "5m" },
   );

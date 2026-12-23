@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getToken } from "next-auth/jwt";
+import { DEMO_SESSION } from "@/lib/demo";
 
 /**
  * BFF proxy. The browser calls /api/proxy/<resource>; this handler injects the
@@ -25,6 +26,8 @@ async function forward(req: NextRequest, path: string[]) {
     req,
     secret: process.env.AUTH_SECRET,
     secureCookie,
+    // The demo's door is opened with the demo's own sign-in, never the live one (lib/demo.ts).
+    ...(path[0] === "in-demo" ? { cookieName: DEMO_SESSION, salt: DEMO_SESSION } : {}),
   });
 
   // When a user has multiple orgs and is in the picker step, the session holds

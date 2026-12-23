@@ -1,6 +1,6 @@
-import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
-import { auth } from "@/auth";
+import { requireAuth } from "@/lib/current-auth";
+import { DemoNotice } from "@/components/demo-notice";
 import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/dashboard/app-sidebar";
 import { SiteHeader } from "@/components/dashboard/site-header";
@@ -11,8 +11,7 @@ import { SplitShell } from "@/components/split-view/split-view";
 import { SplitProvider } from "@/components/split-view/side-page";
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
-  const session = await auth();
-  if (!session?.user) redirect("/login");
+  const session = await requireAuth();
 
   // User is authenticated but hasn't picked an org yet.
   if (session.user.needsOrgChoice) {
@@ -39,7 +38,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       />
       </div>
       <SidebarInset data-app-inset>
-        <div data-app-chrome className="contents"><SiteHeader /></div>
+        <div data-app-chrome className="contents"><DemoNotice /><SiteHeader /></div>
         {/* The page, and a record opened beside it (the split pane, 2026-11-07). On a phone, room at its foot for the
             dock (2026-11-17), so the last row isn't under it. */}
         <SplitShell>

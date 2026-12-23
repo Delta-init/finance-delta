@@ -1,9 +1,7 @@
-import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
-import { auth } from "@/auth";
+import { requireAuth } from "@/lib/current-auth";
 
 export default async function PrintLayout({ children }: { children: ReactNode }) {
-  const session = await auth();
-  if (!session?.user) redirect("/login");
+  await requireAuth();
   return <>{children}</>;
 }

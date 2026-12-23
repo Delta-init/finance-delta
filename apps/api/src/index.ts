@@ -1,3 +1,6 @@
+// First: in the demo's own process it checks the database and closes every way out, before a setting is read.
+import { isDemoChild } from "./demo/child";
+import { fileURLToPath } from "node:url";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -72,6 +75,8 @@ import { startInstalmentReminderWorker } from "./jobs/instalment-reminder.worker
 import { startMailRetryWorker } from "./jobs/mail-retry.worker";
 import { activityLogger } from "./modules/activity-log/activity-log.middleware";
 import activityLogRoutes from "./modules/activity-log/activity-log.routes";
+import { DEMO_PREFIX, demoDoor, demoEntry } from "./demo/inside";
+import { demoGuard, demoSignIn } from "./demo/session";
 
 async function bootstrap() {
   // Before anything else: a mail misconfiguration that only shows up per-email,
@@ -90,6 +95,12 @@ async function bootstrap() {
       credentials: true,
     }),
   );
+  // A demo person's requests go whole to the demo inside this server, before anything here reads them (demo/inside.ts).
+  if (isDemoChild()) app.use(demoGuard);
+  else {
+    demoEntry(fileURLToPath(import.meta.url));
+    app.use(DEMO_PREFIX, demoDoor);
+  }
   app.use(
     express.json({
       limit: "1mb",
@@ -108,6 +119,8 @@ async function bootstrap() {
   const api = express.Router();
   // The Logs page (2026-12-10): every change, written as its request ends. Before every route, in none's way.
   api.use(activityLogger);
+  // In the demo: the pass Root's demo signed, and the demo's own super admin (demo/session.ts).
+  if (isDemoChild()) api.post("/auth/sso-login", demoSignIn);
   api.use("/auth", authRoutes);
   api.use("/users", userRoutes);
   api.use("/roles", roleRoutes);
@@ -178,6 +191,13 @@ async function bootstrap() {
 
   app.use(notFound);
   app.use(errorHandler);
+
+  if (isDemoChild()) {
+    // The demo: today's made-up books, on this machine alone, and none of the timed jobs below.
+    await (await import("./demo/seed")).seedDemo();
+    app.listen(env.API_PORT, "127.0.0.1");
+    return;
+  }
 
   app.listen(env.API_PORT, () => {
     logger.info(`API listening on http://localhost:${env.API_PORT}`);

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useSession } from "next-auth/react";
 import { Building2, Loader2 } from "lucide-react";
 import type { OrgChoiceItem, AuthSuccess } from "@delta/shared";
+import { apiBase } from "@/lib/demo";
 import { toast } from "@/lib/toast";
 
 interface Props {
@@ -17,7 +18,7 @@ export function OrgPickerModal({ orgs }: Props) {
   async function pick(orgId: string) {
     setLoading(orgId);
     try {
-      const res = await fetch("/api/proxy/auth/switch-org", {
+      const res = await fetch(`${apiBase()}/auth/switch-org`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ organizationId: orgId }),

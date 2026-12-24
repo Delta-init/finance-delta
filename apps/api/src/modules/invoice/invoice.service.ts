@@ -1382,10 +1382,35 @@ async function lmsHandoverOf(doc: InvoiceDoc): Promise<LmsHandover> {
  * The same, asked by the sales CRM that raised the enrolment (2026-12-19) — its own enrolment only, found by the id
  * it sent it with. Unknown to this organization: not found.
  */
-export async function sendLmsHandoverFor(orgId: string, source: string, externalId: string): Promise<LmsHandover> {
+export async function sendLmsHandoverFor(orgId: string, source: string, externalId: string, lmsCourseSlugs: string[] = []): Promise<LmsHandover> {
   const invoice = await Invoice.findOne({ organizationId: orgId, "external.source": source, "external.externalId": externalId }).select("_id").lean<{ _id: unknown } | null>();
   if (!invoice) throw new AppError("NOT_FOUND", "Finance has no enrolment with that id from this system");
+  await takeLmsCourses(orgId, String(invoice._id), lmsCourseSlugs);
   return sendLmsHandover(orgId, String(invoice._id));
+}
+
+/**
+ * The LMS courses the sales CRM names when it asks again (2026-12-24): its course was linked to an LMS course only
+ * after the close, so the invoice names none and would stop as "unmapped" every time. Taken only where the invoice
+ * still resolves no LMS course at all — a catalogue mapping, or what the close said, wins — and never once sent.
+ */
+async function takeLmsCourses(orgId: string, id: string, given: string[]): Promise<void> {
+  const slugs = Array.from(new Set(given.map((s) => String(s ?? "").trim()).filter(Boolean))).slice(0, 10);
+  if (!slugs.length) return;
+  const doc = await findDoc(orgId, id);
+  if (!lmsApplies(doc)) return;
+  if ((await lmsCoursesForInvoice(doc)).length) return;
+  const { LmsProvision } = await import("../integrations/lms-provision.model");
+  if (await LmsProvision.exists({ invoiceId: doc._id, status: "sent" })) return;
+  await Invoice.updateOne({ _id: doc._id, organizationId: orgId }, { $set: { "enrolment.lmsCourseSlug": slugs[0] } });
+  // More than one (a bundle): the rest ride on the single line, where there is just the one.
+  const lines = (doc.lineItems as unknown as { description?: string }[]) ?? [];
+  if (slugs.length > 1 && lines.length === 1) {
+    await Invoice.updateOne(
+      { _id: doc._id, organizationId: orgId },
+      { $set: { "enrolment.courses": [{ name: (lines[0]!.description ?? "").trim(), lmsCourseSlugs: slugs }] } },
+    );
+  }
 }
 
 export async function getLmsHandover(orgId: string, id: string): Promise<LmsHandover> {

@@ -103,7 +103,10 @@ export const sendEnrolmentLmsHandover = asyncHandler(async (req: Request, res: R
   const externalId = String(req.body?.externalId ?? "").trim();
   if (!source || !externalId) throw new AppError("VALIDATION_ERROR", "source and externalId are required");
   const { sendLmsHandoverFor } = await import("../invoice/invoice.service");
-  ok(res, await sendLmsHandoverFor(String(orgId), source, externalId));
+  // The course's LMS link as the CRM has it now (2026-12-24) — used only where the invoice names none.
+  const given: unknown = req.body?.lmsCourseSlugs;
+  const slugs = Array.isArray(given) ? given.filter((s): s is string => typeof s === "string" && s.length <= 200) : [];
+  ok(res, await sendLmsHandoverFor(String(orgId), source, externalId, slugs));
 });
 
 /** A sales CRM's balance payment (2026-10-13): waits for accounts; the enrolment's status says where it stands. */

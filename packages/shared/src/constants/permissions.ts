@@ -16,6 +16,11 @@ export const PERMISSIONS = [
   "organization:read",
   "organization:update",
   "organization:create",
+  /**
+   * Moving to another organization they belong to (2026-12-24). Read from the role held in the organization they are
+   * in. Administrators have it; anyone else is given it. Choosing one at sign-in, when asked, does not need it.
+   */
+  "organization:switch",
 
   // Customers
   "customer:read",

@@ -8,6 +8,8 @@ export interface AuthContext {
   role: string;
   permissions: string[];
   isSuperAdmin: boolean;
+  /** Signed in, but still to choose which organization: the only thing this session can do is choose one. */
+  pendingOrgSelect?: boolean;
 }
 
 declare global {
@@ -40,6 +42,7 @@ export function authenticate(req: Request, _res: Response, next: NextFunction) {
       role: claims.role ?? "",
       permissions: claims.perms ?? [],
       isSuperAdmin: claims.superAdmin ?? false,
+      pendingOrgSelect: claims.pendingOrgSelect ?? false,
     };
     next();
   } catch (err) {

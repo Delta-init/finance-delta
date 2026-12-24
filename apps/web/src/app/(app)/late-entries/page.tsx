@@ -14,6 +14,7 @@ import { ApiError } from "@/lib/api";
 import { toast } from "@/lib/toast";
 import { canViewLate, useDecideLateEntry, useLateEntries, useLateEntriesMe, useOldDateEntries, type OldDateRow } from "@/features/late-entries/api";
 import { useSwitchOrganization } from "@/features/organization/switch";
+import { useCan } from "@/lib/use-can";
 
 /**
  * Late entries (the user, 2026-10-17): expenses, bills and payments typed in with a date more than the organization's
@@ -219,6 +220,7 @@ function OldDatesList({ days }: { days: number }) {
   const [origin, setOrigin] = useUrlParam<"typed" | "approval" | "hrms" | "all">("origin", "typed", { allowed: ["typed", "approval", "hrms", "all"] });
   const [orgFilter, setOrgFilter] = useUrlParam("org", "all");
   const switchOrganization = useSwitchOrganization();
+  const canSwitch = useCan().can("organization:switch");
   const [opening, setOpening] = useState<string | null>(null);
   if (isLoading) return <Card className="flex justify-center py-16"><Loader2 className="h-5 w-5 animate-spin text-foreground-muted" /></Card>;
   if (error || !data) {
@@ -288,6 +290,10 @@ function OldDatesList({ days }: { days: number }) {
                   <td className="px-4 py-2.5">
                     {!data.currentOrgId || r.orgId === data.currentOrgId ? (
                       <Link href={r.href} className="font-medium hover:underline">{[r.number, r.title].filter(Boolean).join(" · ")}</Link>
+                    ) : !canSwitch ? (
+                      <span className="font-medium" title={`In ${r.orgName} — you don't have permission to switch organization`}>
+                        {[r.number, r.title].filter(Boolean).join(" · ")}
+                      </span>
                     ) : (
                       <button
                         type="button"

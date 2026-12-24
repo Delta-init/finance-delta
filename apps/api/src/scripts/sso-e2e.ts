@@ -155,6 +155,71 @@ async function main() {
     check("no token at all is refused", r.status === 422 || r.status === 400, `got ${r.status}`);
   }
 
+  // ── Moving between organizations ──────────────────────────────────────────
+  step("Switching organization needs the permission");
+  {
+    const other = await Organization.create({ name: "Delta Bangalore", baseCurrency: "INR" });
+    const third = await Organization.create({ name: "Delta Elsewhere", baseCurrency: "AED" });
+    const roleIn = (o: { _id: unknown }, key: string, permissions: string[]) =>
+      Role.create({ organizationId: o._id, key, name: key, permissions, isSystem: false });
+    const plainHq = await roleIn(org, "plain", ["organization:read", "customer:read"]);
+    const plainOther = await roleIn(other, "plain", ["customer:read"]);
+    const moverHq = await roleIn(org, "mover", ["organization:switch"]);
+    await roleIn(other, "admin", ["*"]);
+    await roleIn(third, "admin", ["*"]);
+    const adminHq = roles.find((r) => r.key === "admin")!;
+    const person = async (email: string, hqRole: unknown, extra: Record<string, unknown> = {}) =>
+      User.create({
+        name: email, email, passwordHash: await hashPassword(PASSWORD), status: "active",
+        memberships: [
+          { organizationId: org._id, roleId: hqRole, status: "active" },
+          { organizationId: other._id, roleId: plainOther._id, status: "active" },
+        ],
+        ...extra,
+      });
+    await person("plain@e2e-test.com", plainHq._id);
+    await person("mover@e2e-test.com", moverHq._id, { lastOrganizationId: org._id });
+    await person("boss@e2e-test.com", adminHq._id, { lastOrganizationId: org._id });
+    await User.create({
+      name: "Super", email: "super@e2e-test.com", passwordHash: await hashPassword(PASSWORD), status: "active",
+      isSuperAdmin: true, memberships: [], lastOrganizationId: org._id,
+    });
+
+    const signIn = async (email: string) =>
+      (await post("/auth/login", { email, password: PASSWORD })).body?.data as any;
+    const move = async (token: string, to: { _id: unknown }) => {
+      const r = await fetch(`${BASE}/auth/switch-org`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        body: JSON.stringify({ organizationId: String(to._id) }),
+      });
+      return { status: r.status, body: (await r.json().catch(() => ({}))) as any };
+    };
+
+    const asked = await signIn("plain@e2e-test.com");
+    check("somebody in two organizations is asked which at sign-in", asked?.status === "choose_org", JSON.stringify(asked).slice(0, 200));
+    const chose = await move(asked.pendingToken, org);
+    check("...and may choose without the permission", chose.status === 200 && chose.body.data.user.organizationId === String(org._id), `got ${chose.status}`);
+    const refused = await move(chose.body.data.accessToken, other);
+    check("once in, moving to the other is refused", refused.status === 403, `got ${refused.status}`);
+    check("...saying why", /permission to switch organization/i.test(refused.body?.error?.message ?? ""), JSON.stringify(refused.body));
+    const again = await signIn("plain@e2e-test.com");
+    check("...and the next sign-in is still in the one they chose", again?.user?.organizationId === String(org._id), JSON.stringify(again?.user));
+
+    const mover = await signIn("mover@e2e-test.com");
+    const elsewhere = await move(mover.accessToken, third);
+    check("with it, an organization they don't belong to is still refused", elsewhere.status === 403, `got ${elsewhere.status}`);
+    const moved = await move(mover.accessToken, other);
+    check("with it, they move", moved.status === 200 && moved.body.data.user.organizationId === String(other._id), `got ${moved.status}`);
+    const back = await move(moved.body.data.accessToken, org);
+    check("...the role where they now are decides the way back", back.status === 403, `got ${back.status}`);
+
+    const boss = await move((await signIn("boss@e2e-test.com")).accessToken, other);
+    check("an administrator moves", boss.status === 200, `got ${boss.status}`);
+    const sup = await move((await signIn("super@e2e-test.com")).accessToken, third);
+    check("a super admin moves anywhere", sup.status === 200, `got ${sup.status}`);
+  }
+
   portal.close();
   await mongoose.disconnect();
   console.log("");

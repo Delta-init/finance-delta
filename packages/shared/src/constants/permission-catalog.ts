@@ -46,6 +46,7 @@ export const ACTION_LABELS: Record<string, string> = {
   pay: "Pay",
   adjust: "Adjust",
   reconcile: "Reconcile",
+  switch: "Switch organization",
   "read:own": "View own only",
   "write:own": "Create & edit own only",
 };
@@ -60,6 +61,7 @@ export const ACTION_LABELS: Record<string, string> = {
 export const ACTION_NOTES: Record<string, string> = {
   "read:own": "Sees only records they entered. Ignored if the full View is also granted.",
   "write:own": "Creates, and edits only what they entered. Ignored if the full Create & edit is also granted.",
+  switch: "Moves to another organization they belong to. Without it they stay in the one they are in.",
 };
 
 /** The order resources appear in, grouped the way the navigation is. */

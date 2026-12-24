@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import { hasPermission } from "@delta/shared";
 import { AppError, asyncHandler, ok } from "../../lib/http";
 import * as authService from "./auth.service";
 import { env } from "../../config/env";
@@ -74,6 +75,11 @@ export const me = asyncHandler(async (req: Request, res: Response) => {
 });
 
 export const switchOrg = asyncHandler(async (req: Request, res: Response) => {
+  // Choosing an organization at sign-in is part of signing in; moving to another one afterwards is a permission.
+  const { pendingOrgSelect, isSuperAdmin, permissions } = req.auth!;
+  if (!pendingOrgSelect && !isSuperAdmin && !hasPermission(permissions, "organization:switch")) {
+    throw new AppError("FORBIDDEN", "You don't have permission to switch organization");
+  }
   const result = await authService.switchOrg(
     req.auth!.userId,
     req.auth!.isSuperAdmin,

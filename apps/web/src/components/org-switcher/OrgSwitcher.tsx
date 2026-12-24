@@ -13,6 +13,7 @@ import { usePlatformOrgs } from "@/features/platform/api";
 import { toast } from "@/lib/toast";
 import { useSwitchOrganization } from "@/features/organization/switch";
 import { ApiError } from "@/lib/api";
+import { useCan } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 
 const CURRENCIES = ["AED", "USD", "EUR", "GBP", "INR", "SAR", "QAR", "KWD", "BHD", "OMR"];
@@ -128,9 +129,12 @@ export function OrgSwitcher() {
   const { data: allOrgs = [] } = usePlatformOrgs(isSuperAdmin);
 
   // Super admin sees all orgs; regular users see only their memberships.
-  const orgs: Array<{ id: string; name: string; baseCurrency: string }> = isSuperAdmin
+  const allowed: Array<{ id: string; name: string; baseCurrency: string }> = isSuperAdmin
     ? allOrgs.map((o) => ({ id: o.id, name: o.name, baseCurrency: o.baseCurrency }))
     : myOrgs.map((o) => ({ id: o.id, name: o.name, baseCurrency: o.baseCurrency }));
+  // Without the permission to switch, only the one they are in — the shortcuts below go by the same list.
+  const canSwitch = useCan().can("organization:switch");
+  const orgs = canSwitch ? allowed : allowed.filter((o) => o.id === currentOrgId);
 
   // Keyboard shortcut: ⌘1–⌘9 to switch orgs.
   useEffect(() => {
@@ -196,7 +200,7 @@ export function OrgSwitcher() {
         >
           {/* Section label */}
           <p className="px-2 py-1.5 text-[11px] font-medium uppercase tracking-wider text-foreground-muted">
-            Organizations
+            {canSwitch ? "Organizations" : "Organization"}
           </p>
 
           {/* Org list */}
@@ -225,7 +229,7 @@ export function OrgSwitcher() {
 
                   <span className="flex shrink-0 items-center gap-1.5">
                     {/* Keyboard shortcut badge */}
-                    {i < 9 && (
+                    {canSwitch && i < 9 && (
                       <kbd className="rounded border border-border bg-surface-muted px-1 py-0.5 font-mono text-[10px] text-foreground-muted">
                         ⌘{i + 1}
                       </kbd>

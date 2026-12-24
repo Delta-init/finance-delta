@@ -220,6 +220,78 @@ async function main() {
     check("a super admin moves anywhere", sup.status === 200, `got ${sup.status}`);
   }
 
+  // ── Edit user: which organizations somebody works in ──────────────────────
+  step("A super admin sets somebody's organizations");
+  {
+    const orgNamed = async (name: string) => (await Organization.findOne({ name }))!;
+    const other = await orgNamed("Delta Bangalore");
+    const third = await orgNamed("Delta Elsewhere");
+    const hqAdmin = roles.find((r) => r.key === "admin")!;
+    const otherAdmin = (await Role.findOne({ organizationId: other._id, key: "admin" }))!;
+    const thirdAdmin = (await Role.findOne({ organizationId: third._id, key: "admin" }))!;
+    const mid = await User.create({
+      name: "Mid", email: "mid@e2e-test.com", passwordHash: await hashPassword(PASSWORD), status: "active",
+      memberships: [{ organizationId: org._id, roleId: hqAdmin._id, status: "active" }],
+    });
+    const call = async (token: string, method: string, path: string, body?: unknown) => {
+      const r = await fetch(`${BASE}${path}`, {
+        method, headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      return { status: r.status, body: (await r.json().catch(() => ({}))) as any };
+    };
+    const tokenOf = async (email: string) =>
+      ((await post("/auth/login", { email, password: PASSWORD })).body?.data as any).accessToken as string;
+    const sup = await tokenOf("super@e2e-test.com");
+    const boss = await tokenOf("boss@e2e-test.com");
+    const path = `/platform/users/${mid._id}/organizations`;
+    const rows = (r: any) => Object.fromEntries(((r.body?.data ?? []) as any[]).map((o) => [o.name, o]));
+
+    check("an organization's own administrator can't read them", (await call(boss, "GET", path)).status === 403);
+    check("...or change them", (await call(boss, "PATCH", path, { set: [{ organizationId: String(other._id), roleId: String(otherAdmin._id) }] })).status === 403);
+
+    const before = rows(await call(sup, "GET", path));
+    check("every organization is listed, theirs marked", Object.keys(before).length === 3 && before["Delta HQ"].member && !before["Delta Bangalore"].member && !before["Delta Elsewhere"].member, JSON.stringify(Object.keys(before)));
+    check("...with the roles there, and which may switch",
+      before["Delta Bangalore"].roles.find((r: any) => r.key === "admin")?.canSwitch === true &&
+      before["Delta Bangalore"].roles.find((r: any) => r.key === "plain")?.canSwitch === false);
+
+    const midToken = await tokenOf("mid@e2e-test.com");
+    check("to start with their switcher holds one", (await call(midToken, "GET", "/organizations/mine")).body.data.length === 1);
+    const wrong = await call(sup, "PATCH", path, { set: [
+      { organizationId: String(third._id), roleId: String(thirdAdmin._id) },
+      { organizationId: String(other._id), roleId: String(thirdAdmin._id) },
+    ] });
+    check("another organization's role is refused", wrong.status >= 400 && /Delta Bangalore/.test(wrong.body?.error?.message ?? ""), JSON.stringify(wrong.body));
+    check("...and nothing was half saved", (await User.findById(mid._id))!.memberships.length === 1);
+
+    const added = await call(sup, "PATCH", path, { set: [
+      { organizationId: String(other._id), roleId: String(otherAdmin._id) },
+      { organizationId: String(third._id), roleId: String(thirdAdmin._id) },
+    ] });
+    check("two are added at once", added.status === 200 && rows(added)["Delta Bangalore"].member && rows(added)["Delta Elsewhere"].member, `got ${added.status}`);
+    check("...their switcher holds three, with no new sign-in", (await call(midToken, "GET", "/organizations/mine")).body.data.length === 3);
+    const over = await call(midToken, "POST", "/auth/switch-org", { organizationId: String(other._id) });
+    check("...and they can move there", over.status === 200, `got ${over.status}`);
+
+    await mongoose.connection.db!.collection("invoices").insertOne({ organizationId: other._id, salespersonId: mid._id, number: "E2E-1" });
+    const out = rows(await call(sup, "PATCH", path, { remove: [String(other._id), String(third._id)] }));
+    check("taken out where nothing names them: gone", !out["Delta Elsewhere"].member && !out["Delta Elsewhere"].suspended && out["Delta Elsewhere"].roleId === "");
+    check("taken out where an invoice names them: stopped, kept", !out["Delta Bangalore"].member && out["Delta Bangalore"].suspended && out["Delta Bangalore"].roleId === String(otherAdmin._id));
+    check("...and they can't move there any more", (await call(await tokenOf("mid@e2e-test.com"), "POST", "/auth/switch-org", { organizationId: String(other._id) })).status === 403);
+    const ref = await post("/auth/refresh", { refreshToken: over.body.data.refreshToken });
+    check("...nor carry on in a session they had there", ref.status === 401, `got ${ref.status}`);
+    const back = rows(await call(sup, "PATCH", path, { set: [{ organizationId: String(other._id), roleId: String(otherAdmin._id) }] }));
+    check("ticked again, they are back, once", back["Delta Bangalore"].member && (await User.findById(mid._id))!.memberships.length === 2);
+
+    const last = await call(sup, "PATCH", path, { remove: [String(org._id), String(other._id)] });
+    check("the last organization can't be taken away", last.status === 409, `got ${last.status}`);
+    check("...and both are still there", (await User.findById(mid._id))!.memberships.filter((m) => m.status === "active").length === 2);
+    const twice = await call(sup, "PATCH", path, { set: [{ organizationId: String(other._id), roleId: String(otherAdmin._id) }], remove: [String(other._id)] });
+    check("one organization both set and removed is refused", twice.status >= 400 && twice.status < 500, `got ${twice.status}`);
+    check("nobody by that id: 404", (await call(sup, "GET", `/platform/users/${new Types.ObjectId()}/organizations`)).status === 404);
+  }
+
   portal.close();
   await mongoose.disconnect();
   console.log("");

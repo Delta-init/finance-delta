@@ -294,6 +294,19 @@ export async function updateUser(
   return toDTO(user as unknown as UserDoc, finalRole as unknown as PopulatedRole, department, Boolean(membership?.isManager));
 }
 
+/** How many of an organization's records say it was this person: what keeps them from being removed from it. */
+export async function recordsNaming(orgId: string, userId: string): Promise<{ invoices: number; expenses: number }> {
+  const organizationId = new Types.ObjectId(orgId);
+  const uid = new Types.ObjectId(userId);
+  const { Invoice } = await import("../invoice/invoice.model");
+  const { Expense } = await import("../expense/expense.model");
+  const [invoices, expenses] = await Promise.all([
+    Invoice.countDocuments({ organizationId, salespersonId: uid }),
+    Expense.countDocuments({ organizationId, submittedById: uid }),
+  ]);
+  return { invoices, expenses };
+}
+
 /**
  * Take somebody out of this organization.
  *
@@ -316,14 +329,7 @@ export async function removeUser(orgId: string, userId: string, actingUserId: st
   const user = await User.findOne({ _id: userId, "memberships.organizationId": oid });
   if (!user) throw new AppError("NOT_FOUND", "User not found");
 
-  const uid = new Types.ObjectId(userId);
-  const { Invoice } = await import("../invoice/invoice.model");
-  const { Expense } = await import("../expense/expense.model");
-
-  const [invoices, expenses] = await Promise.all([
-    Invoice.countDocuments({ organizationId: oid, salespersonId: uid }),
-    Expense.countDocuments({ organizationId: oid, submittedById: uid }),
-  ]);
+  const { invoices, expenses } = await recordsNaming(orgId, userId);
 
   if (invoices > 0 || expenses > 0) {
     const parts = [

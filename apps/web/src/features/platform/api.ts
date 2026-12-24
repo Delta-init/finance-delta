@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CreateOrganizationInput, InviteMemberInput } from "@delta/shared";
+import type { CreateOrganizationInput, InviteMemberInput, UpdateUserOrganizationsInput, UserOrganizationItem } from "@delta/shared";
 import { api } from "@/lib/api";
 
 export interface OrgListItem {
@@ -75,5 +75,33 @@ export function useRemoveMember(orgId: string) {
     mutationFn: (userId: string) =>
       api.del(`platform/organizations/${orgId}/members/${userId}`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["platform", "members", orgId] }),
+  });
+}
+
+/** Every organization and what one person is in it. Super admins only, like the rest of the platform routes. */
+export function useUserOrganizations(userId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["platform", "user-organizations", userId],
+    queryFn: () => api.get<UserOrganizationItem[]>(`platform/users/${userId}/organizations`),
+    enabled,
+    // Always as it is now: ticks are worked out against it.
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function useUpdateUserOrganizations() {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: { skipToast: true },
+    mutationFn: ({ userId, input }: { userId: string; input: UpdateUserOrganizationsInput }) =>
+      api.patch<UserOrganizationItem[]>(`platform/users/${userId}/organizations`, input),
+    onSuccess: (data, { userId }) => {
+      qc.setQueryData(["platform", "user-organizations", userId], data);
+      void qc.invalidateQueries({ queryKey: ["platform", "members"] });
+      void qc.invalidateQueries({ queryKey: ["platform", "organizations"] });
+      // Their own switcher, when the account edited is the one signed in.
+      void qc.invalidateQueries({ queryKey: ["my-orgs"] });
+    },
   });
 }

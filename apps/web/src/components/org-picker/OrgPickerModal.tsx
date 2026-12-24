@@ -34,6 +34,9 @@ export function OrgPickerModal({ orgs }: Props) {
 
       await update({
         id: data.user.id,
+        // Not known until now: the session waiting on this choice holds no name.
+        name: data.user.name,
+        email: data.user.email,
         organizationId: data.user.organizationId,
         orgName: data.user.orgName ?? "",
         roleKey: data.user.roleKey,

@@ -1,11 +1,15 @@
 import { Types } from "mongoose";
-import type { CreateOrganizationInput, InviteMemberInput } from "@delta/shared";
+import {
+  hasPermission,
+  type CreateOrganizationInput, type InviteMemberInput, type UpdateUserOrganizationsInput, type UserOrganizationItem,
+} from "@delta/shared";
 import { AppError } from "../../lib/http";
 import { hashPassword } from "../../lib/password";
 import { Organization } from "../organization/organization.model";
 import { User } from "../user/user.model";
 import { Role } from "../role/role.model";
 import { seedDefaultRoles } from "../role/role.service";
+import { recordsNaming } from "../user/user.service";
 
 export interface OrgListItem {
   id: string;
@@ -152,4 +156,86 @@ export async function removeMember(orgId: string, userId: string): Promise<void>
 
   user.memberships.splice(idx, 1);
   await user.save();
+}
+
+async function findUser(userId: string) {
+  const user = Types.ObjectId.isValid(userId) ? await User.findById(userId) : null;
+  if (!user) throw new AppError("NOT_FOUND", "User not found");
+  return user;
+}
+
+/** Every organization, with what this person is in each and the roles they could hold there. */
+export async function listUserOrganizations(userId: string): Promise<UserOrganizationItem[]> {
+  const user = await findUser(userId);
+  const [orgs, roles] = await Promise.all([
+    Organization.find().select("name").sort({ name: 1 }),
+    Role.find().select("organizationId key name permissions").sort({ name: 1 }),
+  ]);
+  return orgs.map((org) => {
+    const m = user.memberships.find((x) => x.organizationId.equals(org._id));
+    return {
+      id: org._id.toString(),
+      name: org.name,
+      member: m?.status === "active",
+      roleId: m?.roleId?.toString() ?? "",
+      suspended: m?.status === "suspended",
+      roles: roles
+        .filter((r) => r.organizationId.equals(org._id))
+        .map((r) => ({
+          id: r._id.toString(), key: r.key, name: r.name,
+          canSwitch: hasPermission(r.permissions ?? [], "organization:switch"),
+        })),
+    };
+  });
+}
+
+/**
+ * Change which organizations somebody works in, and their role in each.
+ *
+ * Everything is checked before anything is written, so a bad role in one organization doesn't leave the others half
+ * done. Taking somebody out of an organization whose invoices or expenses carry their name stops their access and
+ * keeps the membership, as removing a user there would ask for: those records still need to say who it was.
+ */
+export async function updateUserOrganizations(
+  userId: string,
+  input: UpdateUserOrganizationsInput,
+): Promise<UserOrganizationItem[]> {
+  const user = await findUser(userId);
+
+  for (const { organizationId, roleId } of input.set) {
+    const org = await Organization.findById(organizationId).select("name");
+    if (!org) throw new AppError("NOT_FOUND", "Organization not found");
+    const role = await Role.exists({ _id: roleId, organizationId });
+    if (!role) throw new AppError("VALIDATION_ERROR", `Invalid role for ${org.name}`);
+  }
+  const named = new Set<string>();
+  for (const organizationId of input.remove) {
+    const { invoices, expenses } = await recordsNaming(organizationId, userId);
+    if (invoices + expenses > 0) named.add(organizationId.toLowerCase());
+  }
+
+  for (const { organizationId, roleId } of input.set) {
+    const m = user.memberships.find((x) => x.organizationId.equals(organizationId));
+    if (m) {
+      m.roleId = new Types.ObjectId(roleId);
+      m.status = "active";
+    } else {
+      user.memberships.push({
+        organizationId: new Types.ObjectId(organizationId), roleId: new Types.ObjectId(roleId), status: "active",
+      });
+    }
+  }
+  for (const organizationId of input.remove) {
+    const idx = user.memberships.findIndex((x) => x.organizationId.equals(organizationId));
+    if (idx === -1) continue;
+    if (named.has(organizationId.toLowerCase())) user.memberships[idx]!.status = "suspended";
+    else user.memberships.splice(idx, 1);
+  }
+
+  // Suspending is how an account is closed; one that belongs nowhere could never sign in, and no list would show it.
+  if (!user.isSuperAdmin && !user.memberships.some((m) => m.status === "active")) {
+    throw new AppError("CONFLICT", `${user.name} has to belong to at least one organization. Suspend the account instead.`);
+  }
+  await user.save();
+  return listUserOrganizations(userId);
 }

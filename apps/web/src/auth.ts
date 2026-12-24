@@ -265,7 +265,11 @@ async function nextToken({ token, user, trigger, session: updateData }: Paramete
   // Session update triggered by unstable_update() (e.g. after org switch).
   if (trigger === "update" && updateData) {
     const patch = updateData as Partial<typeof token>;
-    return { ...token, ...patch, needsOrgChoice: false };
+    const next = { ...token, ...patch, needsOrgChoice: false };
+    // A new access token brings its own expiry. After the choice at sign-in there was none (0), so every request
+    // renewed at once, and as a refresh token works once, all but one failed and signed the person out (2026-12-24).
+    if (typeof patch.accessToken === "string") next.accessTokenExpires = getJwtExpiryMs(patch.accessToken);
+    return next;
   }
 
   // Initial sign-in.

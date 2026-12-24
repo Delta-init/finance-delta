@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useSession } from "next-auth/react";
 import { Mail, UserCog } from "lucide-react";
 import type { User } from "@delta/shared";
 import { Button } from "@/components/ui/button";
@@ -18,6 +19,8 @@ import { toast } from "@/lib/toast";
 import { useCan } from "@/lib/use-can";
 import { useRoles } from "@/features/roles/api";
 import { useAllDepartments } from "@/features/departments/api";
+import { useUpdateUserOrganizations, useUserOrganizations } from "@/features/platform/api";
+import { OrganizationAccess, missingRole, orgChanges, type OrgEdits } from "./OrganizationAccess";
 import { SUPER_ADMIN_OPTION } from "./super-admin";
 import { useInviteUser, useUpdateUser } from "./api";
 
@@ -59,12 +62,18 @@ export function EditUserDialog({
   const [status, setStatus] = useState<"active" | "suspended">(user.status);
   const [password, setPassword] = useState("");
 
+  const { data: session } = useSession();
+  const organizations = useUserOrganizations(user.id, open && viewerIsSuperAdmin);
+  const updateOrganizations = useUpdateUserOrganizations();
+  const [orgEdits, setOrgEdits] = useState<OrgEdits>({});
+
   useEffect(() => {
     if (!open) return;
     setName(user.name);
     setEmail(user.email);
     setStatus(user.status);
     setPassword("");
+    setOrgEdits({});
     setRoleId(user.isSuperAdmin ? SUPER_ADMIN_OPTION : user.role.id);
     setDepartmentId(user.department?.id ?? "");
     setIsManager(user.isManager ?? false);
@@ -86,8 +95,12 @@ export function EditUserDialog({
     }
   }
 
+  // A super admin reaches every organization already, so there is nothing to tick for one.
+  const showOrganizations = viewerIsSuperAdmin && !wantsSuperAdmin;
+  const orgsOk = !showOrganizations || !missingRole(orgEdits);
+
   async function submit() {
-    if (name.trim().length < 2 || !emailOk || !passwordOk) return;
+    if (name.trim().length < 2 || !emailOk || !passwordOk || !orgsOk) return;
     if (wantsSuperAdmin && !adminRoleId) {
       toast.error("This organization has no Administrator role to attach super admin to");
       return;
@@ -110,6 +123,16 @@ export function EditUserDialog({
             : {}),
         },
       });
+      const changes = showOrganizations ? orgChanges(organizations.data ?? [], orgEdits) : null;
+      if (changes) {
+        try {
+          await updateOrganizations.mutateAsync({ userId: user.id, input: changes });
+        } catch (e) {
+          // The rest is saved by now; say which part isn't, and stay open so it can be put right.
+          toast.error(`Their details are saved, but not their organizations: ${e instanceof ApiError ? e.message : "try again"}`);
+          return;
+        }
+      }
       toast.success(`${name.trim()} saved`);
       onClose();
     } catch (e) {
@@ -127,7 +150,8 @@ export function EditUserDialog({
           <DialogDescription>Everything about {user.name}: how they sign in, what they may do, and where.</DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4">
+        {/* Scrolls on its own, so Save stays on screen however long this gets. */}
+        <div className="-mx-6 max-h-[calc(100dvh-14rem)] space-y-4 overflow-y-auto px-6 py-1">
           <div className="space-y-1.5">
             <Label htmlFor="user-name">Name</Label>
             <Input
@@ -184,6 +208,18 @@ export function EditUserDialog({
             )}
           </div>
 
+          {showOrganizations && (
+            <OrganizationAccess
+              orgs={organizations.data ?? []}
+              currentOrgId={session?.user?.organizationId ?? ""}
+              currentRoleId={roleId}
+              edits={orgEdits}
+              onChange={setOrgEdits}
+              loading={organizations.isLoading}
+              failed={organizations.isError}
+            />
+          )}
+
           <div className="space-y-1.5">
             <Label>Department</Label>
             <Select
@@ -228,8 +264,8 @@ export function EditUserDialog({
         <DialogFooter>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
           <Button
-            loading={update.isPending}
-            disabled={name.trim().length < 2 || !roleId || !emailOk || !passwordOk}
+            loading={update.isPending || updateOrganizations.isPending}
+            disabled={name.trim().length < 2 || !roleId || !emailOk || !passwordOk || !orgsOk}
             onClick={submit}
           >
             Save changes

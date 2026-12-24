@@ -76,6 +76,38 @@ export const inviteMemberSchema = z.object({
 export type InviteMemberInput = z.infer<typeof inviteMemberSchema>;
 
 /**
+ * Which organizations somebody works in, and as what (2026-12-24) — a super admin's to change, from Edit user.
+ * Only what changes is sent, so two people editing the same account don't undo each other.
+ */
+const objectIdSchema = z.string().regex(/^[0-9a-f]{24}$/i, "Not a valid id");
+export const updateUserOrganizationsSchema = z
+  .object({
+    /** Belongs here, with this role: added, brought back, or given another role. */
+    set: z.array(z.object({ organizationId: objectIdSchema, roleId: objectIdSchema })).max(200).default([]),
+    /** No longer works here. */
+    remove: z.array(objectIdSchema).max(200).default([]),
+  })
+  .refine((v) => {
+    const ids = [...v.set.map((s) => s.organizationId), ...v.remove].map((id) => id.toLowerCase());
+    return new Set(ids).size === ids.length;
+  }, { message: "Each organization can be given once", path: ["set"] });
+export type UpdateUserOrganizationsInput = z.infer<typeof updateUserOrganizationsSchema>;
+
+/** One organization on the platform, and what this person is in it. */
+export interface UserOrganizationItem {
+  id: string;
+  name: string;
+  /** Works here now. */
+  member: boolean;
+  /** The role they hold, or held before their access here was stopped; "" when they never belonged. */
+  roleId: string;
+  /** Access stopped, membership kept: records here carry their name. */
+  suspended: boolean;
+  /** `canSwitch`: whether the role lets them move to another organization from here. */
+  roles: { id: string; key: string; name: string; canSwitch: boolean }[];
+}
+
+/**
  * "I forgot my password".
  *
  * The response never varies, so this schema is the only place an unknown

@@ -26,3 +26,11 @@ export const removeMember = asyncHandler(async (req: Request, res: Response) => 
   await platformService.removeMember(req.params.orgId!, req.params.userId!);
   res.status(204).end();
 });
+
+export const listUserOrganizations = asyncHandler(async (req: Request, res: Response) => {
+  ok(res, await platformService.listUserOrganizations(req.params.userId!));
+});
+
+export const updateUserOrganizations = asyncHandler(async (req: Request, res: Response) => {
+  ok(res, await platformService.updateUserOrganizations(req.params.userId!, req.body));
+});

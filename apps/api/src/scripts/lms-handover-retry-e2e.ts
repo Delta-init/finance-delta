@@ -90,6 +90,18 @@ check("another system's id, or another organization: not found", /no enrolment w
 await drainLmsProvisions();
 check("…sent, and asking again is refused", (await rowOf(d))?.status === "sent" && /already has its LMS account/.test(await refusal(() => svc.sendLmsHandoverFor(String(org), "draw-crm", `close-${n}`))));
 
+console.log("\nA course linked to the LMS only after the close (2026-12-24; IN-00790)");
+const e = await enrolment({ slug: "" });
+const stuck = await svc.sendLmsHandoverFor(String(org), "draw-crm", `close-${n}`);
+check("the invoice names no LMS course: stopped as unmapped", stuck.state === "unmapped" && (await rowOf(e))?.status === "unmapped", j(stuck));
+const linked = await svc.sendLmsHandoverFor(String(org), "draw-crm", `close-${n}`, ["linked-later"]);
+await drainLmsProvisions();
+check("asked again with the course's link: taken, and sent on that course", linked.state === "pending" && (await rowOf(e))?.status === "sent" && taken.at(-1)?.courseSlug === "linked-later", j([linked, taken.at(-1)]));
+const f = await enrolment();
+await svc.sendLmsHandoverFor(String(org), "draw-crm", `close-${n}`, ["something-else"]);
+await drainLmsProvisions();
+check("an invoice that names its course keeps it, whatever the CRM says now", (await rowOf(f))?.status === "sent" && taken.at(-1)?.courseSlug === "course-one", j(taken.at(-1)));
+
 console.log("\nThe sweep");
 const missed = await enrolment({ approvedAgoMs: 4 * DAY });
 const fresh = await enrolment({ approvedAgoMs: 1 * MIN });

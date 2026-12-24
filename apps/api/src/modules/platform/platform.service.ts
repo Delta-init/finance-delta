@@ -167,12 +167,12 @@ async function findUser(userId: string) {
 /** Every organization, with what this person is in each and the roles they could hold there. */
 export async function listUserOrganizations(userId: string): Promise<UserOrganizationItem[]> {
   const user = await findUser(userId);
-  const [orgs, roles] = await Promise.all([
-    Organization.find().select("name").sort({ name: 1 }),
-    Role.find().select("organizationId key name permissions").sort({ name: 1 }),
-  ]);
+  const orgs = await Organization.find().select("name").sort({ name: 1 });
+  // Only these organizations' roles: a live database also holds old ones that belong to none.
+  const roles = await Role.find({ organizationId: { $in: orgs.map((o) => o._id) } })
+    .select("organizationId key name permissions").sort({ name: 1 });
   return orgs.map((org) => {
-    const m = user.memberships.find((x) => x.organizationId.equals(org._id));
+    const m = user.memberships.find((x) => String(x.organizationId) === org._id.toString());
     return {
       id: org._id.toString(),
       name: org.name,

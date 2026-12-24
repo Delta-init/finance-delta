@@ -250,6 +250,17 @@ async function main() {
     check("an organization's own administrator can't read them", (await call(boss, "GET", path)).status === 403);
     check("...or change them", (await call(boss, "PATCH", path, { set: [{ organizationId: String(other._id), roleId: String(otherAdmin._id) }] })).status === 403);
 
+    // Left over from before roles belonged to organizations, or from one since deleted: real databases hold these, and
+    // one of them used to take the whole list down (2026-12-24).
+    await mongoose.connection.db!.collection("roles").insertMany([
+      { key: "orphan", name: "Orphan", permissions: ["*"] },
+      { key: "orphan-null", name: "Orphan too", organizationId: null },
+      { key: "gone", name: "Of a deleted organization", organizationId: new Types.ObjectId(), permissions: ["*"] },
+    ] as never[]);
+    const listed = await call(sup, "GET", path);
+    check("a role that belongs to no organization doesn't break the list", listed.status === 200, `got ${listed.status}`);
+    check("...and is offered nowhere", !JSON.stringify(listed.body).includes("rphan"));
+
     const before = rows(await call(sup, "GET", path));
     check("every organization is listed, theirs marked", Object.keys(before).length === 3 && before["Delta HQ"].member && !before["Delta Bangalore"].member && !before["Delta Elsewhere"].member, JSON.stringify(Object.keys(before)));
     check("...with the roles there, and which may switch",

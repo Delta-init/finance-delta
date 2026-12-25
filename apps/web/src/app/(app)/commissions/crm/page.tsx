@@ -607,8 +607,13 @@ function SalesBreakdown({ p, crm, onInvoice }: { p: CrmCommissionPerson; crm: Cr
                       {[l.salesName && `Sales: ${l.salesName}`, l.tlName && `TL: ${l.tlName}`].filter(Boolean).join(" · ")}
                     </span>
                   )}
-                  {/* The mentor whose meeting it was made with (2026-12-03) */}
-                  {l.mentorName && <span className="block text-[10px] text-primary">Mentor: {l.mentorName}</span>}
+                  {/* The mentor whose meeting it was made with (2026-12-03) — named even with no fee taken off: a sales close of
+                      MSNR, DQMP, DGMP or DSLP pays its mentor in CS Portal, on the CS commission page (2026-12-25). */}
+                  {l.mentorName && (
+                    <span className="block text-[10px] text-primary" title={(l.mentorCut ?? 0) > 0 ? "Their meeting fee came off this line" : "Nothing came off this line — a meeting mentor paid in CS Portal is on the CS commission page"}>
+                      Meeting done by: {l.mentorName}
+                    </span>
+                  )}
                   {!!l.cuts?.length && <span className="block text-[10px] text-foreground-muted">{l.cuts.map((c) => `${c.name} −${c.amount}`).join(" · ")}</span>}
                 </td>
                 <td className="py-1 text-right font-numeric">

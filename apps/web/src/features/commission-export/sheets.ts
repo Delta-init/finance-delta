@@ -39,7 +39,7 @@ function crmPersonSheet(crm: CrmCommissionCrm, p: CrmCommissionPerson, title: st
   const cur = crm.currency;
   const mentor = mentorsIn(crm);
   const header: Cell[] = ["Sale date", "Student", "Course", "Invoice", "Raised by", "As", ...(mentor ? ["CRM", "Fee came from"] : []),
-    "Salesperson", "Team leader", ...(mentor ? [] : ["Mentor", `Mentor fee taken off (${cur})`]),
+    "Salesperson", "Team leader", ...(mentor ? [] : ["Meeting done by", `Mentor fee taken off (${cur})`]),
     `Collected this month (${cur})`, `Collected in all (${cur})`, `Fee (${cur})`, "Collected in another currency",
     `Commission (${cur})`, `Waiting for full payment (${cur})`, "Commission (INR)", "Paid in full on"];
   // A sale counted under two roles is one invoice: its money on its first line only, so the column adds up.

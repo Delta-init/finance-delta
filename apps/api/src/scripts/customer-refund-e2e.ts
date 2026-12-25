@@ -261,6 +261,37 @@ step("10. The activity log names it");
 check("raising one is filed under invoices", describeActivity("POST", "/customer-refunds")?.type === "invoices", j(describeActivity("POST", "/customer-refunds")));
 check("closing with a fee reads as a change", describeActivity("POST", `/customer-refunds/invoices/${enrol}/close-with-fee`)?.action === "changed");
 
+// ─────────────────────────────────────────────────────────────────────────────
+step("11. On the Approvals page (2026-12-25)");
+const ap = await import("../modules/approvals/approvals.service");
+const { approvalListQuerySchema } = await import("@delta/shared");
+const authOf = (userId: Types.ObjectId, permissions: string[]) => ({ userId: String(userId), organizationId: org, permissions, isSuperAdmin: false }) as never;
+const bossAuth = authOf(boss, ["invoice:approve"]);
+const meAuth = authOf(me, ["invoice:approve"]);
+const refundGroup = async (a: never) => (await ap.approvalSummary(a)).groups.find((g) => g.type === "customer_refund");
+const before = (await refundGroup(bossAuth))?.count ?? 0;
+const enrol11 = await invoice([1_050_000]);
+await cancel(enrol11);
+const v11 = await raise(enrol11, 400_000, { reference: "FT-REF-11" });
+const g11 = await refundGroup(bossAuth);
+check("counted for whoever approves invoices, with the voucher on the line", g11?.count === before + 1 && g11.label === "Customer refunds"
+  && !!g11.items.find((i) => i.id === v11.id && /CRV-\d+ · INV-\d+ · Bank transfer · ADCB Current · FT-REF-11/.test(i.subtitle) && i.amountMinor === 400_000), j(g11));
+check("only that group for invoice:approve alone", (await ap.approvalSummary(bossAuth)).groups.map((g) => g.type).join() === "customer_refund");
+check("not counted for whoever raised it", !(await refundGroup(meAuth))?.items.some((i) => i.id === v11.id));
+check("not there without invoice:approve", !(await refundGroup(authOf(boss, ["invoice:read", "invoice:write"]))));
+const listOf = async (a: never, status: string) => (await ap.approvalList(a, approvalListQuerySchema.parse({ status, type: "customer_refund", pageSize: 100 }))).rows;
+const row11 = (await listOf(bossAuth, "pending")).find((r) => r.id === v11.id);
+check("in the Pending list, decided right there, raised by who raised it, linked to its invoice",
+  row11?.decideHere === true && row11.raisedBy === "Accountant Ammu" && row11.href === `/invoices/${enrol11}` && !row11.own, j(row11));
+check("the raiser sees it as their own", (await listOf(meAuth, "pending")).find((r) => r.id === v11.id)?.own === true);
+check("found by its voucher number", (await ap.approvalList(bossAuth, approvalListQuerySchema.parse({ status: "pending", q: v11.voucherNumber }))).rows.some((r) => r.id === v11.id));
+await approve(v11.id, boss, "FT-OUT-11");
+const done11 = (await listOf(bossAuth, "approved")).find((r) => r.id === v11.id);
+check("approved: under Approved, by whom", !!done11 && done11.decidedBy === "Manager Mira" && !done11.decideHere, j(done11));
+check("…and no longer counted", !(await refundGroup(bossAuth))?.items.some((i) => i.id === v11.id));
+check("a rejected one under Rejected, with its reason", (await listOf(bossAuth, "rejected")).some((r) => r.type === "customer_refund" && r.reason === "Wrong account details"));
+check("its raiser in the Raised by list", (await ap.approvalRaisers(bossAuth)).includes("Accountant Ammu"));
+
 console.log(`\n${checks - failures}/${checks} checks passed`);
 await mongoose.disconnect();
 process.exit(failures ? 1 : 0);

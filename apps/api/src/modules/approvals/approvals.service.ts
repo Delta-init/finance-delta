@@ -21,6 +21,7 @@ import { FundingRequestModel } from "../budget/budget.model";
 import { TetraDepositModel } from "../tetra-deposit/tetra-deposit.model";
 import { BalancePaymentModel } from "../balance-payment/balance-payment.model";
 import { CourseChangeModel } from "../course-change/course-change.model";
+import { CustomerRefundModel } from "../customer-refund/customer-refund.model";
 import { Department } from "../department/department.model";
 import { User } from "../user/user.model";
 import { LmsProvision } from "../integrations/lms-provision.model";
@@ -51,6 +52,10 @@ const courseMove = (r: any): string => [r.fromCourse, r.course?.name].filter(Boo
 /** A CS Portal deposit paid more than one way: every payment's method ("CARD PAYMENT + Cash deposit"), else its one. */
 const depositPaidBy = (r: any): string =>
   (r.payments?.length ? [...new Set(r.payments.map((p: any) => String(p.method)))].join(" + ") : r.paymentMethod);
+/** A customer refund voucher in a few words: "CRV-00004 · INV-00123 · Bank transfer · Delta Bank · REF". */
+const REFUND_METHOD: Record<string, string> = { bank_transfer: "Bank transfer", cash: "Cash", cheque: "Cheque", card: "Card", online: "Online" };
+const refundLine = (r: any): string =>
+  [r.voucherNumber, r.invoiceNumber, REFUND_METHOD[r.paymentMethod] ?? r.paymentMethod, r.bankAccountName, r.reference].filter(Boolean).join(" · ");
 const RECHECK_FIELD: Record<string, string> = {
   email: "the student's email", mt5: "the MT5 login", amount: "the amount", receipt: "the receipt", other: "something else",
 };
@@ -211,6 +216,29 @@ const KINDS: Kind[] = [
           subtitle: [r.invoiceNumber, courseMove(r), r.requestedBy?.name].filter(Boolean).join(" · "),
           amountMinor: r.priceMinor, currency: r.currency ?? "AED",
           at: iso(r.createdAt), href: "/approvals",
+        })),
+      };
+    },
+  },
+  {
+    // Money paid back on a cancelled enrolment (2026-12-25: "this approval need to come on the approvals section"),
+    // decided by whoever approves invoices — never by whoever raised it.
+    type: "customer_refund",
+    label: "Customer refunds",
+    href: "/approvals",
+    allowed: (can) => can("invoice:approve"),
+    read: async (org, auth) => {
+      const filter = { organizationId: org, status: "pending", requestedById: { $ne: new Types.ObjectId(auth.userId) } };
+      const [count, rows] = await Promise.all([
+        CustomerRefundModel.countDocuments(filter),
+        CustomerRefundModel.find(filter).sort({ createdAt: -1 }).limit(LATEST)
+          .select("voucherNumber invoiceNumber customerName payeeName paymentMethod bankAccountName reference amountMinor currency createdAt").lean(),
+      ]);
+      return {
+        count,
+        items: rows.map((r: any) => ({
+          id: String(r._id), title: r.customerName || r.payeeName, subtitle: refundLine(r),
+          amountMinor: r.amountMinor, currency: r.currency ?? "AED", at: iso(r.createdAt), href: "/approvals",
         })),
       };
     },
@@ -578,6 +606,7 @@ const SEARCH_FIELDS: Record<string, { text: string[]; raiser: string[] }> = {
   tetra_deposit: { text: ["student.name", "student.code", "student.email", "requestedBy", "initiatingMentor", "team"], raiser: ["requestedBy", "initiatingMentor"] },
   balance_payment: { text: ["customerName", "invoiceNumber", "course", "recordedBy.name"], raiser: ["recordedBy.name"] },
   course_change: { text: ["customerName", "invoiceNumber", "fromCourse", "course.name", "requestedBy.name"], raiser: ["requestedBy.name"] },
+  customer_refund: { text: ["voucherNumber", "invoiceNumber", "customerName", "payeeName", "reference", "requestedByName"], raiser: ["requestedByName"] },
   expense: { text: ["description", "expenseNumber", "categoryName", "subcategoryName", "submittedByName"], raiser: ["submittedByName"] },
   bill: { text: ["vendorName", "billNumber"], raiser: [] },
   payroll: { text: ["runNumber", "hrmsOrgName", "importedByName"], raiser: ["importedByName"] },
@@ -896,6 +925,47 @@ const LIST_KINDS: ListKind[] = [
             reason: r.status === "rejected" ? r.decision?.reason || undefined : undefined,
             href: "/approvals",
             decideHere: waiting || undefined,
+          };
+        }),
+      };
+    },
+  },
+  {
+    type: "customer_refund",
+    label: "Customer refunds",
+    allowed: (can) => can("invoice:approve"),
+    list: async (ctx) => {
+      const states = statesFor(ctx.status, { pending: ["pending"], approved: ["paid"], rejected: ["rejected"], other: ["voided"] });
+      const { docs, total } = await newest(
+        CustomerRefundModel,
+        narrowed({ organizationId: ctx.org, status: { $in: states } }, ctx, "customer_refund"),
+        { $cond: [{ $eq: ["$status", "pending"] }, "$createdAt", firstOf("$voided.at", "$approved.at", "$rejected.at", "$updatedAt")] },
+        "voucherNumber invoiceId invoiceNumber customerName payeeName paymentMethod bankAccountName reference amountMinor currency status requestedById requestedByName approved rejected voided createdAt",
+        ctx,
+      );
+      return {
+        total,
+        rows: docs.map((r): ApprovalRow => {
+          const waiting = r.status === "pending";
+          const decision = r.status === "rejected" ? r.rejected : r.approved;
+          return {
+            id: String(r._id),
+            type: "customer_refund",
+            title: r.customerName || r.payeeName,
+            subtitle: [refundLine(r), r.payeeName && r.payeeName !== r.customerName ? `to ${r.payeeName}` : ""].filter(Boolean).join(" · "),
+            amountMinor: r.amountMinor,
+            currency: r.currency ?? "AED",
+            raisedBy: r.requestedByName || undefined,
+            // Paid is its approval; a voided one was approved, paid and taken back later.
+            status: r.status === "rejected" ? "rejected" : waiting ? "pending" : "approved",
+            at: iso(r.__at),
+            submittedAt: iso(r.createdAt),
+            decidedAt: waiting ? undefined : iso(decision?.at),
+            decidedBy: waiting ? undefined : decision?.byName || undefined,
+            reason: r.status === "rejected" ? r.rejected?.reason || undefined : r.status === "voided" ? `Voided later — ${r.voided?.reason ?? ""}` : undefined,
+            href: `/invoices/${r.invoiceId}`,
+            decideHere: waiting || undefined,
+            own: waiting && r.requestedById && String(r.requestedById) === ctx.me ? true : undefined,
           };
         }),
       };
@@ -1476,6 +1546,7 @@ const RAISER_MODELS: { type: string; model: Model<any>; match: Record<string, un
   { type: "tetra_deposit", model: TetraDepositModel, match: {} },
   { type: "balance_payment", model: BalancePaymentModel, match: {} },
   { type: "course_change", model: CourseChangeModel, match: {} },
+  { type: "customer_refund", model: CustomerRefundModel, match: {} },
   { type: "expense", model: Expense, match: { "source.kind": { $ne: "hrms_procurement" } } },
   { type: "payroll", model: PayrollRun, match: {} },
 ];

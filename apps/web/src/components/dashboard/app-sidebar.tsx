@@ -113,7 +113,7 @@ interface NavGroup {
 }
 
 /** Deciding any one of these makes somebody an approver. */
-const APPROVER_PERMISSIONS = ["invoice:write", "budget:approve", "tetra_deposit:approve", "expense:approve", "bill:approve", "payroll:approve"] as const satisfies readonly Permission[];
+const APPROVER_PERMISSIONS = ["invoice:write", "invoice:approve", "budget:approve", "tetra_deposit:approve", "expense:approve", "bill:approve", "payroll:approve"] as const satisfies readonly Permission[];
 
 /*
  * The menu in categories (the user, 2026-10-22: "collapse like sidebar items, with a parent like categories, the

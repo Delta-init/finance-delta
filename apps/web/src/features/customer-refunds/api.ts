@@ -18,6 +18,7 @@ function refresh(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: ["invoices"] });
   qc.invalidateQueries({ queryKey: ["credit-notes"] });
   qc.invalidateQueries({ queryKey: ["bank-accounts"] });
+  qc.invalidateQueries({ queryKey: ["approvals"] });
 }
 
 export function useCustomerRefunds(params: QueryParams = {}, enabled = true) {

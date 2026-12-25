@@ -29,6 +29,7 @@ import { useBalancePayment } from "@/features/balance-payments/api";
 import { BalancePaymentReviewDialog } from "@/features/balance-payments/review-dialog";
 import { useCourseChange } from "@/features/course-changes/api";
 import { CourseChangeReviewDialog } from "@/features/course-changes/review-dialog";
+import { CustomerRefundReviewDialog } from "@/features/customer-refunds/review-dialog";
 import { formatWhen } from "@/features/tetra-deposits/status";
 
 /**
@@ -68,6 +69,7 @@ const TYPE_LABEL: Record<ApprovalType, string> = {
   hiring: "Hiring request",
   reimbursement: "Reimbursement",
   one_time_payment: "One-time payment",
+  customer_refund: "Customer refund",
 };
 
 type Tone = "neutral" | "primary" | "success" | "warning" | "danger";
@@ -191,7 +193,7 @@ export default function ApprovalsPage() {
   const invoices = can("invoice:write") && can("invoice:read");
   const funds = can("budget:approve");
   const deposits = can("tetra_deposit:approve");
-  const approver = invoices || funds || deposits || can("expense:approve") || can("bill:approve") || can("payroll:approve");
+  const approver = invoices || funds || deposits || can("expense:approve") || can("bill:approve") || can("payroll:approve") || can("invoice:approve");
   const { data: summary } = useApprovalSummary(approver);
 
   const t = useTableQuery({ initialPageSize: 25 });
@@ -244,6 +246,7 @@ export default function ApprovalsPage() {
   const balanceTarget = useBalancePayment(balanceId);
   const [courseChangeId, setCourseChangeId] = useState<string | null>(null);
   const courseChangeTarget = useCourseChange(courseChangeId);
+  const [refundRow, setRefundRow] = useState<ApprovalRow | null>(null);
   const depositTarget = useTetraDeposit(depositId);
 
   const decide = (row: ApprovalRow) => {
@@ -251,6 +254,7 @@ export default function ApprovalsPage() {
     else if (row.type === "tetra_deposit") { setDepositStart("approved"); setDepositId(row.id); }
     else if (row.type === "balance_payment") setBalanceId(row.id);
     else if (row.type === "course_change") setCourseChangeId(row.id);
+    else if (row.type === "customer_refund") setRefundRow(row);
   };
   // A bonus straight back to its CS, with what to correct (2026-10-13) — like an invoice's Send back.
   const sendBack = (row: ApprovalRow) => { setDepositStart("sentBack"); setDepositId(row.id); };
@@ -559,6 +563,7 @@ export default function ApprovalsPage() {
       <TetraDepositReviewDialog deposit={depositTarget.data ?? null} start={depositStart} onClose={() => setDepositId(null)} />
       <BalancePaymentReviewDialog payment={balanceTarget.data ?? null} onClose={() => setBalanceId(null)} />
       <CourseChangeReviewDialog change={courseChangeTarget.data ?? null} onClose={() => setCourseChangeId(null)} />
+      <CustomerRefundReviewDialog row={refundRow} onClose={() => setRefundRow(null)} />
     </div>
   );
 }

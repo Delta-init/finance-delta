@@ -58,6 +58,7 @@ const KIND_LABEL: Record<ApprovalType, string> = {
   hiring: "Hiring requests",
   reimbursement: "Reimbursements",
   one_time_payment: "One-time payments",
+  customer_refund: "Customer refunds",
 };
 
 export type BackdatedKind = "payment" | "bill_payment" | "expense" | "bill" | "invoice" | "bank_line";

@@ -21,6 +21,10 @@ router.post("/enrolments", c.takeEnrolment);
 // What became of them. POST because the caller sends a list of its own ids, and
 // a list of ids is not a thing to put in a query string.
 router.post("/enrolments/status", c.enrolmentStatuses);
+// The ones finance cancelled since — refunded, or closed with a fee kept (2026-12-25). The CRMs poll it every 2 minutes
+// to mark the close "Don't count in sales", and clear their mark when the cancellation is undone (the row disappears).
+// Read-only.
+router.get("/enrolments/cancellations", c.enrolmentCancellations);
 // One of the caller's approved enrolments sent to the LMS now — never queued, or stopped (2026-12-19).
 router.post("/enrolments/lms-handover", c.sendEnrolmentLmsHandover);
 

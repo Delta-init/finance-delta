@@ -2,7 +2,7 @@ import { enrolmentAcademy, enrolmentCrm, NO_COMMISSION_CRMS, type Academy, type 
 import { logger } from "../lib/logger";
 import { dubaiStudentField } from "../lib/dubai-student";
 import {
-  lmsConfigured, provisionEnrolment, updateEnrolmentAccess, LmsPermanentError, type LmsPaymentStatus, type EnrolmentFeeSummary,
+  lmsConfigured, provisionEnrolment, updateEnrolmentAccess, setEnrolmentCancellation, LmsPermanentError, type LmsPaymentStatus, type EnrolmentFeeSummary,
 } from "../lib/lms-client";
 import {
   commissionConfigured, sendStudentToCommission, CommissionPermanentError, CommissionNotReadyError, logCommissionConfig,
@@ -299,6 +299,64 @@ export async function drainLmsAccessUpdates(): Promise<number> {
 }
 
 /**
+ * Sends a cancellation of the invoice — a refund — or its undo to the LMS
+ * (2026-12-25): the student's courses from it close, or the ones that closed
+ * open again. Queued by customer-refund.service on the row (`cancellation.pending`:
+ * true to close, false to reopen), only sent once the row is in the LMS, so a
+ * cancellation that comes before the student was created follows them there.
+ * Retried like `access.pending`; cleared only when nothing newer arrived while
+ * the call was on its way. The LMS covers a bundle's other courses itself.
+ */
+type CancellationRow = {
+  _id: unknown;
+  invoiceId: unknown;
+  invoiceNumber?: string;
+  cancellation?: { pending?: boolean | null; attempts?: number | null } | null;
+};
+
+export async function drainLmsCancellations(): Promise<number> {
+  if (!lmsConfigured()) return 0;
+
+  const due = await LmsProvision.find({
+    status: "sent",
+    "cancellation.pending": { $in: [true, false] },
+    $or: [{ "cancellation.nextAttemptAt": { $lte: new Date() } }, { "cancellation.nextAttemptAt": null }],
+  })
+    .select("invoiceId invoiceNumber cancellation")
+    .limit(BATCH)
+    .lean<CancellationRow[]>();
+
+  let sent = 0;
+  for (const row of due) {
+    const cancelled = row.cancellation?.pending === true;
+    try {
+      const result = await setEnrolmentCancellation({ invoiceId: String(row.invoiceId), cancelled });
+      await LmsProvision.updateOne(
+        { _id: row._id, "cancellation.pending": cancelled },
+        {
+          $set: { "cancellation.sent": cancelled, "cancellation.sentAt": new Date(), "cancellation.attempts": 0 },
+          $unset: { "cancellation.pending": 1, "cancellation.lastError": 1, "cancellation.nextAttemptAt": 1 },
+        },
+      );
+      sent++;
+      logger.info({ invoice: row.invoiceNumber, cancelled, changed: result.changed }, cancelled ? "LMS enrolments closed after a cancellation" : "LMS enrolments reopened after a cancellation was undone");
+    } catch (err) {
+      const permanent = err instanceof LmsPermanentError;
+      const attempts = (row.cancellation?.attempts ?? 0) + 1;
+      const message = (err as Error).message?.slice(0, 500);
+      await LmsProvision.updateOne(
+        { _id: row._id, "cancellation.pending": cancelled },
+        permanent
+          ? { $set: { "cancellation.lastError": message, "cancellation.attempts": attempts }, $unset: { "cancellation.pending": 1 } }
+          : { $set: { "cancellation.lastError": message, "cancellation.attempts": attempts, "cancellation.nextAttemptAt": new Date(Date.now() + backoffMs(attempts)) } },
+      );
+      logger.warn({ invoice: row.invoiceNumber, cancelled, attempts, permanent, err: message }, "Could not tell the LMS about a cancellation");
+    }
+  }
+  return sent;
+}
+
+/**
  * Sends each new Forex student the LMS took on to CS Portal, where the
  * next team in turn is given them (team 1, 2, 3, 4, then team 1 again).
  *
@@ -542,6 +600,7 @@ async function runPass(): Promise<void> {
       await drainLmsProvisions();
       await drainLmsExtraCourses();
       await drainLmsAccessUpdates();
+      await drainLmsCancellations();
       await drainCommissionStudents();
     } while (again);
   } catch (err) {

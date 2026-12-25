@@ -116,6 +116,30 @@ export function refuseIfCancelled(doc: unknown, doing: string): void {
   }
 }
 
+/**
+ * The student's LMS courses from the invoice close with its cancellation and open again with its undo (2026-12-25) —
+ * not with "close, keep a fee" or its reopening: the invoice stays cancelled through both. Queued on the invoice's
+ * LMS row and sent by the LMS worker (jobs/lms-provision.worker: drainLmsCancellations), which retries until the LMS
+ * answers; a row not in the LMS yet carries it there. Never fails the cancellation: caught and logged. No row, no
+ * LMS enrolment: nothing to do.
+ */
+async function queueLmsCancellation(invoiceId: unknown, cancelled: boolean): Promise<void> {
+  try {
+    const { LmsProvision } = await import("../integrations/lms-provision.model");
+    const queued = await LmsProvision.updateOne(
+      { invoiceId: oid(invoiceId) },
+      { $set: { "cancellation.pending": cancelled, "cancellation.attempts": 0, "cancellation.nextAttemptAt": new Date() }, $unset: { "cancellation.lastError": 1 } },
+    );
+    if (!queued.matchedCount) return;
+    // Now rather than on the next tick; the timer retries if it cannot.
+    const { kickLmsProvisioning } = await import("../../jobs/lms-provision.worker");
+    kickLmsProvisioning();
+  } catch (err) {
+    const { logger } = await import("../../lib/logger");
+    logger.error({ err, invoiceId: String(invoiceId), cancelled }, "Could not queue an LMS enrolment cancellation");
+  }
+}
+
 // ── Cancelling a paid invoice ──────────────────────────────────────────────────────────────────────
 
 export async function cancelEnrolment(orgId: string, id: string, input: CancelEnrolmentInput, userId: string): Promise<InvoiceDTO> {
@@ -188,6 +212,7 @@ export async function cancelEnrolment(orgId: string, id: string, input: CancelEn
     if ((err as { code?: number }).code === 11000) throw new AppError("CONFLICT", `${creditNoteNumber} exists already — try again`);
     throw err;
   }
+  void queueLmsCancellation(inv._id, true);
   return invoiceDTO(orgId, id);
 }
 
@@ -215,6 +240,7 @@ export async function undoCancellation(orgId: string, id: string): Promise<Invoi
   );
   if (!claimed.modifiedCount) throw new AppError("CONFLICT", `${inv.invoiceNumber} was changed a moment ago — check it and try again`);
   await CreditNote.deleteOne({ organizationId: oid(orgId), "source.kind": "cancellation", "source.invoiceId": inv._id });
+  void queueLmsCancellation(inv._id, false);
   return invoiceDTO(orgId, id);
 }
 

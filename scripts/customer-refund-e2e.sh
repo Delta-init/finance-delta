@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # An invoice cancelled after it was paid, and its customer refund vouchers (2026-12-17) (apps/api/src/scripts/customer-refund-e2e.ts):
-# finance's services in the test itself. Nothing reads a .env; nothing touches a configured database.
+# finance's services in the test itself, and the CRMs' signed cancellations call in-process. Nothing reads a .env; nothing touches a configured database.
 #
 #   bash scripts/customer-refund-e2e.sh
 set -euo pipefail
@@ -32,6 +32,8 @@ export MONGODB_URI="mongodb://127.0.0.1:$MONGO_PORT/finance-customer-refund-e2e"
 export JWT_ACCESS_SECRET="$LONG" JWT_REFRESH_SECRET="$LONG"
 export SMTP_HOST="" SMTP_USER="" SMTP_PASS="" RESEND_API_KEY="" LMS_API_URL="" LMS_S2S_SECRET="" COMMISSION_API_URL="" COMMISSION_S2S_SECRET=""
 export HRMS_API_URL="" HRMS_CLIENT_ID="" HRMS_INTEGRATION_SECRET=""
+# The signed-call client the CRMs use, for GET /integrations/enrolments/cancellations (step 12). Local and throwaway.
+export INBOUND_CLIENT_ID="crm-e2e" INBOUND_INTEGRATION_SECRET="e2e-inbound-secret-that-is-long-enough"
 export NODE_ENV=development RUN_SCHEDULERS=false
 
 cd "$REPO/apps/api"

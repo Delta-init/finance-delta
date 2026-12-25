@@ -82,6 +82,16 @@ const lmsProvisionSchema = new Schema(
       lastError: { type: String },
     },
 
+    /** An invoice cancellation (a refund) or its undo, waiting to reach the LMS (2026-12-25): pending true closes the student's courses, false reopens them. */
+    cancellation: {
+      pending: { type: Boolean },
+      sent: { type: Boolean },
+      sentAt: { type: Date },
+      attempts: { type: Number, default: 0 },
+      nextAttemptAt: { type: Date },
+      lastError: { type: String },
+    },
+
     /**
      * The student, sent on to CS Portal once the LMS has them — Forex
      * students only.
@@ -112,6 +122,7 @@ const lmsProvisionSchema = new Schema(
   { timestamps: true },
 );
 lmsProvisionSchema.index({ status: 1, "access.pending": 1, "access.nextAttemptAt": 1 });
+lmsProvisionSchema.index({ status: 1, "cancellation.pending": 1, "cancellation.nextAttemptAt": 1 });
 lmsProvisionSchema.index({ "commission.state": 1, "commission.nextAttemptAt": 1 });
 lmsProvisionSchema.index({ status: 1, "extraCourses.status": 1, "extraCourses.nextAttemptAt": 1 });
 

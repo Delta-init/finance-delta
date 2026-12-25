@@ -18,6 +18,8 @@
  *     line, with its share of VAT; nothing raised or voided while closed; reopened, the fee goes;
  *   - undoing a cancellation: refused while a voucher stands; otherwise the note goes and the invoice reads as before;
  *   - the list, its filters and the cards.
+ *   - the CRMs' signed GET /integrations/enrolments/cancellations (2026-12-25): a CRM close listed once cancelled,
+ *     not before, not for another organization or system, not when typed here, gone once undone; 401 unsigned.
  *
  * Run through scripts/customer-refund-e2e.sh (throwaway mongod, no .env anywhere).
  */
@@ -291,6 +293,78 @@ check("approved: under Approved, by whom", !!done11 && done11.decidedBy === "Man
 check("…and no longer counted", !(await refundGroup(bossAuth))?.items.some((i) => i.id === v11.id));
 check("a rejected one under Rejected, with its reason", (await listOf(bossAuth, "rejected")).some((r) => r.type === "customer_refund" && r.reason === "Wrong account details"));
 check("its raiser in the Raised by list", (await ap.approvalRaisers(bossAuth)).includes("Accountant Ammu"));
+
+// ─────────────────────────────────────────────────────────────────────────────
+step("12. The CRMs learn which closes were cancelled (GET /integrations/enrolments/cancellations, 2026-12-25)");
+const INBOUND_ID = process.env.INBOUND_CLIENT_ID ?? "", INBOUND_SECRET = process.env.INBOUND_INTEGRATION_SECRET ?? "";
+check("the signed-call client is set (scripts/customer-refund-e2e.sh)", !!INBOUND_ID && !!INBOUND_SECRET);
+const express = (await import("express")).default;
+const http = await import("node:http");
+const crypto = await import("node:crypto");
+const integrationRoutes = (await import("../modules/integrations/integrations.routes")).default;
+const { errorHandler, notFound } = await import("../middleware/errorHandler");
+const app = express();
+app.use(express.json({ limit: "1mb", verify: (req, _res, buf) => { (req as typeof req & { rawBody?: Buffer }).rawBody = buf; } }));
+app.use("/api/v1/integrations", integrationRoutes);
+app.use(notFound);
+app.use(errorHandler);
+const server = http.createServer(app);
+await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+type Cancelled = { invoiceId: string; invoiceNumber: string; externalId: string; crm: string | null; cancelledOn: string; reason: string; byName: string; closed: boolean; refundableMinor: number; refundedMinor: number; currency: string };
+/** Signed as the CRMs' financeClient signs a GET: METHOD \n PATH_WITH_QUERY \n TIMESTAMP \n NONCE \n sha256(""). */
+async function cancellations(o: { orgId?: string; query?: string; unsigned?: boolean; secret?: string } = {}): Promise<{ status: number; items: Cancelled[]; body: unknown }> {
+  const path = `/api/v1/integrations/enrolments/cancellations${o.query ?? ""}`;
+  const ts = String(Date.now()), nonce = crypto.randomUUID();
+  const canonical = ["GET", path, ts, nonce, crypto.createHash("sha256").update("").digest("hex")].join("\n");
+  const headers: Record<string, string> = { "x-delta-org": o.orgId ?? org };
+  if (!o.unsigned) {
+    headers["x-delta-client"] = INBOUND_ID;
+    headers["x-delta-timestamp"] = ts;
+    headers["x-delta-nonce"] = nonce;
+    headers["x-delta-signature"] = crypto.createHmac("sha256", o.secret ?? INBOUND_SECRET).update(canonical).digest("hex");
+  }
+  const r = await fetch(`${origin}${path}`, { headers });
+  const body = (await r.json().catch(() => ({}))) as { data?: { items?: Cancelled[] } };
+  return { status: r.status, items: body.data?.items ?? [], body };
+}
+const ORG2 = new Types.ObjectId();
+await db.collection("organizations").insertOne({ _id: ORG2, name: "Delta Bangalore", baseCurrency: "INR" });
+const enrolmentOf = (crm: string) => ({ course: "Forex trading", modeOfStudy: "online", language: "English", crm });
+const crmClose = await invoice([1_050_000], { external: { source: "crm", externalId: "crm-student-12" }, enrolment: enrolmentOf("remote") });
+const drawClose = await invoice([1_050_000], { external: { source: "draw-crm", externalId: "draw-student-12" }, enrolment: enrolmentOf("draw") });
+const typedHere = await invoice([1_050_000]);
+const first = await cancellations();
+check("before the cancel: 200, in { data: { items } }, the close not listed", first.status === 200 && Array.isArray((first.body as { data?: { items?: unknown } }).data?.items)
+  && !first.items.some((i) => i.externalId === "crm-student-12"), j(first.body));
+await cancel(typedHere, D5, "Typed here, not from a CRM");
+await cancel(drawClose, D5, "Draw close refunded");
+await cancel(crmClose, D5, "Refund asked, joined another academy");
+const snapshot = async () => j(await db.collection("invoices").find({}).sort({ _id: 1 }).toArray()) + (await db.collection("invoices").countDocuments());
+const before12 = await snapshot();
+let listed = await cancellations();
+const row12 = listed.items.find((i) => i.externalId === "crm-student-12");
+check("after the cancel: listed, with the fields the CRM reads", !!row12 && row12.invoiceId === crmClose && /^INV-\d{5}$/.test(row12.invoiceNumber) && row12.crm === "remote"
+  && row12.cancelledOn === new Date(D5).toISOString() && row12.reason === "Refund asked, joined another academy" && row12.byName === "Manager Mira"
+  && row12.closed === false && row12.refundableMinor === 1_050_000 && row12.refundedMinor === 0 && row12.currency === "AED", j(row12));
+check("only the CRM's closes: no invoice typed here, no other system's", listed.items.length === 1, j(listed.items));
+check("asking changed nothing in the books", (await snapshot()) === before12);
+const draw12 = await cancellations({ query: "?source=draw-crm" });
+check("?source=draw-crm: Draw's close alone, tagged draw", draw12.status === 200 && draw12.items.length === 1 && draw12.items[0]!.invoiceId === drawClose && draw12.items[0]!.crm === "draw", j(draw12.items));
+check("another organization's header: not listed", (await cancellations({ orgId: String(ORG2) })).items.length === 0);
+check("an organization that does not exist: 404", (await cancellations({ orgId: String(new Types.ObjectId()) })).status === 404);
+check("no organization header: refused", (await cancellations({ orgId: "" })).status === 422);
+check("unsigned: 401", (await cancellations({ unsigned: true })).status === 401);
+check("signed with another secret: 401", (await cancellations({ secret: "not-the-secret-not-the-secret" })).status === 401);
+const v12 = await raise(crmClose, 300_000);
+await approve(v12.id);
+listed = await cancellations();
+check("money gone back shows as refundedMinor", listed.items.find((i) => i.invoiceId === crmClose)?.refundedMinor === 300_000, j(listed.items));
+await cr.voidCustomerRefund(org, v12.id, { reason: "Paid twice by mistake" }, String(boss));
+await cr.undoCancellation(org, crmClose);
+listed = await cancellations();
+check("the cancellation undone: the close is gone from the list", listed.status === 200 && !listed.items.some((i) => i.invoiceId === crmClose), j(listed.items));
+server.close();
 
 console.log(`\n${checks - failures}/${checks} checks passed`);
 await mongoose.disconnect();

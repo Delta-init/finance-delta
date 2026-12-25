@@ -7,6 +7,7 @@ import { Organization } from "../organization/organization.model";
 import { Item } from "../inventory/item.model";
 import { intakeEnrolment, updateEnrolmentTeams, updateSalesNote } from "./enrolment-intake.service";
 import { enrolmentStatusesFor } from "./enrolment-status.service";
+import { enrolmentCancellationsFor } from "./enrolment-cancellations.service";
 import { oldBooksPaymentsSince } from "./old-books-payments.service";
 import { fundingRequestStatuses as statusesOfFundingRequests, intakeFundingRequest } from "../budget/budget.service";
 import { intakeTetraDeposit, recheckTetraDeposit, withdrawTetraDeposit } from "../tetra-deposit/tetra-deposit.service";
@@ -90,6 +91,19 @@ export const enrolmentStatuses = asyncHandler(async (req: Request, res: Response
   if (externalIds.length === 0) return ok(res, []);
 
   ok(res, await enrolmentStatusesFor(orgId, source, externalIds));
+});
+
+/**
+ * GET /integrations/enrolments/cancellations[?source=crm] — every enrolment this organization took from that system
+ * (default "crm") that finance has since cancelled, refunded or closed with a fee kept (2026-12-25). The CRMs poll it
+ * every 2 minutes to mark the close "Don't count in sales", and clear their mark when the cancellation is undone (the
+ * row disappears). Read-only.
+ */
+export const enrolmentCancellations = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = await organizationOf(req);
+  const source = String(req.query.source ?? "crm").trim();
+  if (!/^[a-z0-9-]{1,40}$/.test(source)) throw new AppError("VALIDATION_ERROR", "source is not a system id");
+  ok(res, await enrolmentCancellationsFor(orgId, source));
 });
 
 /**

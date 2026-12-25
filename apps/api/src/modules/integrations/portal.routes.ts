@@ -15,6 +15,7 @@ import { financeWatchForPortal } from "./portal-watch.service";
 import { financeReportForPortal } from "./portal-report.service";
 import { oldBooksPaymentsSince } from "./old-books-payments.service";
 import { paymentNumbersFor } from "./payment-numbers.service";
+import { refundFactsForPortal } from "./portal-refund-facts.service";
 import { agingReportForPortal, commissionReportForPortal, vatReportForPortal, plReportForPortal, plLinesForPortal, managementProfitForPortal, managementLinesForPortal, financialForPortal, financialLinesForPortal, reconciliationForPortal, reconciliationLinesForPortal, controlsForPortal, controlsLinesForPortal, executiveForPortal, expensesReportForPortal, payrollReportForPortal, financeOverviewForPortal, organizationsForPortal, revenueReportForPortal } from "./portal-finance-reports.service";
 
 const router = Router();
@@ -241,5 +242,15 @@ for (const [path, report] of [["commission", commissionReportForPortal], ["payro
     }),
   );
 }
+
+/** Money paid back to customers, voucher by voucher, by id (2026-12-26) — Root's performance system. Read-only. */
+router.get(
+  "/reports/refund-facts",
+  asyncHandler(async (req: Request, res: Response) => {
+    const data = await refundFactsForPortal(req.query as Record<string, unknown>);
+    if (typeof data === "string") throw new AppError("VALIDATION_ERROR", data);
+    res.json({ success: true, data });
+  }),
+);
 
 export default router;
